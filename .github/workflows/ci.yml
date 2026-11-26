@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, butterfly]
   pull_request:
 
 jobs:
@@ -55,6 +55,10 @@ jobs:
           persist-credentials: false
       - name: Compare Orchard with the pinned organizer reference
         run: python3 scripts/test-orchard-reference.py --organizer-root .local/organizer-reference
+      - name: Check Butterfly witnesses and rejection controls
+        run: |
+          cargo build --locked -p scribe-cli
+          python3 scripts/test-butterfly.py
       - name: Check exact protocol corpus statements
         run: python3 scripts/validate_protocol_corpus.py
       - name: Fetch pinned Rust dependencies for offline refinement tests

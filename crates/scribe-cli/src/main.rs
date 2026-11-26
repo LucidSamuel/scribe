@@ -1,5 +1,7 @@
 use clap::{Parser, Subcommand};
 
+mod butterfly;
+mod butterfly_report;
 mod cache;
 mod check;
 mod citations;
@@ -22,6 +24,8 @@ struct Cli {
 enum Commands {
     /// Seal a generic claim package after metadata and artifact integrity checks.
     Claim(claim::ClaimArgs),
+    /// Find and independently check conservation-breaking rule mutations.
+    Butterfly(butterfly::ButterflyArgs),
     /// Run the range-check demonstration pipeline (no Lean or API key required
     /// by default).
     ///
@@ -383,6 +387,7 @@ fn main() {
 
     match cli.command {
         Commands::Claim(args) => claim::run(args),
+        Commands::Butterfly(args) => std::process::exit(butterfly::run(args)),
         Commands::Demo(args) => {
             orchestrate::run_demo(args);
         }
