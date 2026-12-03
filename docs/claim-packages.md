@@ -46,10 +46,18 @@ permutation or a collision. Verification builds the proof modules, parses each
 package statement as a single Lean term, binds it to the named theorem, sends
 the binding through the kernel, verifies that the theorem is defined in its
 named artifact module (not merely a transitive import), and checks actual transitive axioms against
-both the package declaration and the trusted allowlist. A successful JSON
-receipt includes the sealed package, probe, build transcript, toolchain, and
-Scribe's environment fingerprint. Lean must finish and produce a fresh compiled
-probe. An early success exit without the artifact fails with code 3 and no receipt.
+both the package declaration and the trusted allowlist. It then runs an
+independent `Lean.Environment.replay` pass that reads every local Lake-project
+`.olean` in the transitive import closure of the target artifacts plus the
+compiled `Probe.olean` as data (without importing local modules), re-checks
+every local declaration through Lean's kernel, confirms each theorem is defined
+in its replayed artifact module with a replayed `claimBinding` theorem, and
+independently walks `env.toKernelEnv` to verify the exact transitive axiom set.
+A successful JSON receipt includes the sealed package, probe, kernel-replay
+record (`verification.kernel_replay`), build transcript, toolchain, and
+Scribe's environment fingerprint. Lean must finish, produce a fresh compiled
+probe, and emit the kernel-replay acceptance marker. An early success exit
+without the artifact or replay marker fails with code 3 and no receipt.
 
 This first verifier accepts closed theorem declarations without universe
 parameters. Artifact sources must be inside the Lake project, with ASCII module

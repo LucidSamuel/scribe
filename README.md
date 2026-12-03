@@ -8,7 +8,7 @@
  |___/\___|_|  |_|_.__/ \___|
 </pre>
 
-### an LLM proof-completion loop for ZK circuit gadgets, with the Lean 4 kernel as the oracle
+### calibrated assurance, specification auditing, kernel-replayed claim receipts, and checked mutation reports backed by Lean 4
 
 [![CI](https://img.shields.io/github/actions/workflow/status/LucidSamuel/scribe/ci.yml?branch=main&label=CI&logo=github)](https://github.com/LucidSamuel/scribe/actions/workflows/ci.yml)
 [![Docker](https://img.shields.io/github/actions/workflow/status/LucidSamuel/scribe/docker.yml?branch=main&label=Docker&logo=docker)](https://github.com/LucidSamuel/scribe/actions/workflows/docker.yml)
@@ -169,9 +169,11 @@ scribe demo --live --backend claude  # full LLM proof loop on a fresh scaffold
 ### `scribe claim`
 
 Seal claim metadata and artifact hashes, or bind declared statements to Lean
-theorems and check their actual axioms:
+theorems, replay the local `.olean` closure through `Lean.Environment.replay`,
+and check their actual transitive axioms:
 
 ```sh
+scribe claim verify --package examples/claims/poseidon-sbox.json --root . --lake-dir lean
 scribe claim verify --package examples/claims/orchard-model.json --root . --lake-dir lean
 scribe claim verify --package examples/claims/orchard-accounting.json --root . --lake-dir lean
 ```
@@ -180,6 +182,20 @@ The Orchard examples check the pinned hash model, a baseline degree bound and
 ledger arithmetic. They do not certify a collision attack or its success rate.
 Run verification only on trusted local Lean projects. See
 [claim packages](docs/claim-packages.md) for the receipt's scope and limitations.
+
+### `scribe butterfly`
+
+Search typed state-machine rule mutations, independently check concrete
+conservation-breaking traces and baseline divergence in Lean, and emit a
+self-contained `report.html` evidence diff (no API key required):
+
+```sh
+cargo run -p scribe-cli -- butterfly demo --output /tmp/butterfly-demo
+cargo run -p scribe-cli -- butterfly evaluate --output /tmp/butterfly-evaluation
+```
+
+See [Butterfly reports](docs/butterfly.md) for the model, mutation taxonomy, and
+verification boundary.
 
 ### Running the loop directly
 

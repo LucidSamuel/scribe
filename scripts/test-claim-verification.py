@@ -62,6 +62,11 @@ with tempfile.TemporaryDirectory(prefix="ClaimRegression", dir=bench) as tempora
             receipt = json.loads(result.stdout)
             assert receipt["verification"]["declarations"] == ["claim_good"]
             assert receipt["verification"]["kind"] == "lean_statement_and_axiom_check_v1"
+            replay = receipt["verification"]["kernel_replay"]
+            assert replay["mechanism"] == "Lean.Environment.replay"
+            assert replay["probe_replayed"] is True
+            assert proof_module in replay["replayed_modules"]
+            assert "ZkGadgets.ClaimAudit" in replay["replayed_modules"]
         else:
             assert result.returncode == 3, (label, result.stdout, result.stderr)
             assert not result.stdout, (label, result.stdout)
@@ -97,6 +102,41 @@ with tempfile.TemporaryDirectory(prefix="ClaimRegression", dir=bench) as tempora
     check("successful exit without compiled probe", lambda p: None,
           "did not produce a compiled verification artifact",
           env=dict(os.environ, PATH=str(shim) + os.pathsep + os.environ["PATH"],
+                   SCRIBE_TEST_REAL_LAKE=real_lake))
+
+    # Model a replay step that exits 0 without emitting the kernel-replay marker.
+    replay_shim_dir = directory / "bin-replay-noop"
+    replay_shim_dir.mkdir()
+    replay_shim = replay_shim_dir / "lake"
+    replay_shim.write_text(
+        '#!/bin/sh\n'
+        'if [ "$1" = env ] && [ "$2" = lean ] && [ "$3" = --run ]; then exit 0; fi\n'
+        'exec "$SCRIBE_TEST_REAL_LAKE" "$@"\n'
+    )
+    replay_shim.chmod(0o755)
+    check("successful exit without kernel replay marker", lambda p: None,
+          "Lean kernel replay did not emit acceptance marker",
+          env=dict(os.environ, PATH=str(replay_shim_dir) + os.pathsep + os.environ["PATH"],
+                   SCRIBE_TEST_REAL_LAKE=real_lake))
+
+    # Model a tampered Probe.olean that is non-empty after compilation: kernel
+    # replay must reject the corrupted .olean artifact.
+    tamper_shim_dir = directory / "bin-probe-tamper"
+    tamper_shim_dir.mkdir()
+    tamper_shim = tamper_shim_dir / "lake"
+    tamper_shim.write_text(
+        '#!/bin/sh\n'
+        'if [ "$1" = env ] && [ "$2" = lean ] && [ "$3" = -o ]; then\n'
+        '  "$SCRIBE_TEST_REAL_LAKE" "$@" || exit $?\n'
+        '  printf "CORRUPTED_OLEAN_ARTIFACT" > "$4"\n'
+        '  exit 0\n'
+        'fi\n'
+        'exec "$SCRIBE_TEST_REAL_LAKE" "$@"\n'
+    )
+    tamper_shim.chmod(0o755)
+    check("corrupted probe olean rejected by kernel replay", lambda p: None,
+          "Lean verification failed",
+          env=dict(os.environ, PATH=str(tamper_shim_dir) + os.pathsep + os.environ["PATH"],
                    SCRIBE_TEST_REAL_LAKE=real_lake))
     check("declaration in another module", wrong_artifact,
           "claim declaration is not defined in its artifact module")
