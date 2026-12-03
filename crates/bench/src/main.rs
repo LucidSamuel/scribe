@@ -13,7 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use proof_pilot::backend::{resolve_api_key, AnthropicApi, Backend, ClaudeCli, OpenAiCompatible};
+use proof_pilot::backend::make_backend;
 use proof_pilot::session::{self, SessionConfig, SessionResult};
 use serde::{Deserialize, Serialize};
 
@@ -325,7 +325,10 @@ fn main() {
     });
 
     // Construct backend
-    let backend = build_backend(&backend_name, model, api_key.as_deref(), base_url);
+    let backend = make_backend(&backend_name, model, api_key, base_url).unwrap_or_else(|error| {
+        eprintln!("{error}");
+        std::process::exit(1);
+    });
 
     // Read system prompt
     let system_prompt = system_prompt_file.and_then(|path| {
@@ -852,71 +855,6 @@ fn print_summary(summary: &Summary) {
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
-fn build_backend(
-    name: &str,
-    model: Option<String>,
-    api_key: Option<&str>,
-    base_url: Option<String>,
-) -> Box<dyn Backend> {
-    match name {
-        "claude" | "claude-cli" => {
-            let m = model.unwrap_or_else(|| proof_pilot::backend::DEFAULT_ANTHROPIC_MODEL.into());
-            Box::new(ClaudeCli::new(m))
-        }
-        "anthropic" => {
-            let m = model.unwrap_or_else(|| proof_pilot::backend::DEFAULT_ANTHROPIC_MODEL.into());
-            let key = resolve_api_key(api_key, "ANTHROPIC_API_KEY").unwrap_or_else(|| {
-                eprintln!("anthropic backend requires --api-key or ANTHROPIC_API_KEY");
-                std::process::exit(1);
-            });
-            let mut b = AnthropicApi::new(m, key);
-            if let Some(url) = base_url {
-                b = b.with_base_url(url);
-            }
-            Box::new(b)
-        }
-        "openai" => {
-            let m = model.unwrap_or_else(|| "gpt-4o".into());
-            let key = resolve_api_key(api_key, "OPENAI_API_KEY").unwrap_or_else(|| {
-                eprintln!("openai backend requires --api-key or OPENAI_API_KEY");
-                std::process::exit(1);
-            });
-            let url = base_url.unwrap_or_else(|| "https://api.openai.com/v1".into());
-            Box::new(
-                OpenAiCompatible::new(m, Some(key), url)
-                    .with_completion_tokens()
-                    .with_name("openai".into()),
-            )
-        }
-        "leanstral-local" => {
-            let m = model.unwrap_or_else(|| "leanstral-v1".into());
-            let url = base_url.unwrap_or_else(|| "http://localhost:8000/v1".into());
-            Box::new(
-                OpenAiCompatible::new(m, api_key.map(String::from), url)
-                    .with_name("leanstral-local".into()),
-            )
-        }
-        "openai-compat" => {
-            let m = model.unwrap_or_else(|| {
-                eprintln!("openai-compat requires --model");
-                std::process::exit(1);
-            });
-            let url = base_url.unwrap_or_else(|| {
-                eprintln!("openai-compat requires --base-url");
-                std::process::exit(1);
-            });
-            Box::new(
-                OpenAiCompatible::new(m, api_key.map(String::from), url)
-                    .with_name("openai-compat".into()),
-            )
-        }
-        other => {
-            eprintln!("unknown backend: {other}");
-            std::process::exit(1);
-        }
-    }
-}
-
 fn gadget_name(file: &str) -> String {
     Path::new(file)
         .file_stem()
@@ -954,7 +892,9 @@ fn print_usage() {
         "  --backend <name>          claude | anthropic | openai | leanstral-local | openai-compat"
     );
     eprintln!("  --model <model>           Model name");
-    eprintln!("  --api-key <key>           API key");
+    eprintln!(
+        "  --api-key <key>           API key (legacy, prefer provider environment or *_FILE)"
+    );
     eprintln!("  --base-url <url>          API base URL");
     eprintln!("  --system-prompt <file>    System prompt file");
     eprintln!("  --lsp                     Alias for --modes lsp");

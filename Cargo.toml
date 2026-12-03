@@ -10,6 +10,7 @@ members = [
     "crates/frontend-ragu",
     "crates/oracle-lean",
     "crates/oracle-differential",
+    "crates/oracle-foundry",
     "crates/scribe-macros",
     "crates/lean-emit",
     "crates/proof-pilot",

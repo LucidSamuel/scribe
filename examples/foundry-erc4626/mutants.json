@@ -1,0 +1,45 @@
+{
+  "corpus_version": "foundry-erc4626-v1",
+  "mutants": [
+    {
+      "id": "safe-equivalent-zero-guard",
+      "description": "Equivalent non-zero asset guard (assets > 0 -> assets >= 1); safe control that tests must accept",
+      "file": "src/SimpleVault.sol",
+      "target": "    function deposit(uint256 assets) external returns (uint256 shares) {\n        require(assets > 0, \"ZERO_ASSETS\");",
+      "replacement": "    function deposit(uint256 assets) external returns (uint256 shares) {\n        require(assets >= 1, \"ZERO_ASSETS\");",
+      "expected_harmful": false
+    },
+    {
+      "id": "harmful-missing-share-burn",
+      "description": "Drops totalShares burn on redeem, breaking share accounting and vault solvency",
+      "file": "src/SimpleVault.sol",
+      "target": "totalShares -= shares;",
+      "replacement": "// mutant: omitted totalShares -= shares;",
+      "expected_harmful": true
+    },
+    {
+      "id": "harmful-double-redeem-payout",
+      "description": "Credits 2x assetsOut to redeemer (reentrancy / double-payout bug), breaking asset conservation",
+      "file": "src/SimpleVault.sol",
+      "target": "assetBalance[msg.sender] += assetsOut;",
+      "replacement": "assetBalance[msg.sender] += assetsOut * 2;",
+      "expected_harmful": true
+    },
+    {
+      "id": "harmful-inflated-initial-mint",
+      "description": "Mints 2x shares on initial deposit, violating 1:1+ vault solvency immediately",
+      "file": "src/SimpleVault.sol",
+      "target": "        if (totalShares == 0) {\n            return assets;\n        }",
+      "replacement": "        if (totalShares == 0) {\n            return assets * 2;\n        }",
+      "expected_harmful": true
+    },
+    {
+      "id": "harmful-ceil-rounding-redeem",
+      "description": "Subtle ERC-4626 rounding-up bug in convertToAssets: rounds in user's favor when shares * totalAssets is not divisible by totalShares (escapes exact-ratio tests!)",
+      "file": "src/SimpleVault.sol",
+      "target": "return (shares * totalAssets) / totalShares;",
+      "replacement": "return (shares * totalAssets + totalShares - 1) / totalShares;",
+      "expected_harmful": true
+    }
+  ]
+}
