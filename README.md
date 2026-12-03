@@ -174,6 +174,7 @@ and check their actual transitive axioms:
 
 ```sh
 scribe claim verify --package examples/claims/poseidon-sbox.json --root . --lake-dir lean
+scribe claim verify --package examples/claims/range-check-8bit.json --root . --lake-dir lean
 scribe claim verify --package examples/claims/orchard-model.json --root . --lake-dir lean
 scribe claim verify --package examples/claims/orchard-accounting.json --root . --lake-dir lean
 ```
@@ -247,7 +248,7 @@ Every theorem below is complete and kernel-checked (`lake build` is green, and e
 
 | Gadget | Constraints | Soundness claim |
 |---|---|---|
-| 8-bit range check | 9 (8 boolean + decomposition) | `ZMod.val x < 256` (requires `p > 256`) |
+| 8-bit range check | 9 (8 boolean + decomposition) | `ZMod.val x < 256` (equivalent to `∃ k : Fin 256, k = x`) **and** canonical little-endian bit decomposition `bits = canonical_le_bits(x)` (requires `p > 256`, separated at `ZMod 251`) |
 | conditional select | 2 (boolean + mux) | `(b = 0 ∧ z = y) ∨ (b = 1 ∧ z = x)` |
 | poseidon s-box | 3 (squaring chain) | `y = x ^ 5` |
 | non-zero check | 1 (inverse) | `x ≠ 0` |

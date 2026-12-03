@@ -44,6 +44,7 @@ jobs:
           python3 scripts/audit-orchard-accounting.py
           target/debug/scribe claim seal --package examples/claims/package.json --root examples/claims
           target/debug/scribe claim verify --package examples/claims/poseidon-sbox.json --root . --lake-dir lean
+          target/debug/scribe claim verify --package examples/claims/range-check-8bit.json --root . --lake-dir lean
           target/debug/scribe claim verify --package examples/claims/orchard-model.json --root . --lake-dir lean
           target/debug/scribe claim verify --package examples/claims/orchard-accounting.json --root . --lake-dir lean
       - name: Fetch pinned organizer reference

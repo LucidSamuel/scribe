@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "claim_id": "range-check-8bit-canonical-vs-bound",
+  "source_revision": "02979f3cce163fa5e5c4a01d9e8be1229c026261",
+  "toolchain": "leanprover/lean4:v4.30.0-rc2",
+  "parameters": {
+    "bits": "8",
+    "separation_modulus": "251",
+    "scope": "Proves equivalence of existential byte cast and ZMod.val x < 256, proves ZMod.val x < 256 without p > 256, proves canonical little-endian bit decomposition under p > 256, and exhibits the ZMod 251 non-canonical witness separating the contracts."
+  },
+  "artifacts": {
+    "proof": {
+      "path": "lean/ZkGadgets/RangeCheck.lean",
+      "sha256": "93a577e21ec5f22d89948345764e18d47246cce3e28506c6ab97db3010a69a20"
+    },
+    "field": {
+      "path": "lean/ZkGadgets/Field.lean",
+      "sha256": "1c52075a5ba157f7e23f83c37ae6cc210db7c7719d238ced523c62de12429f83"
+    },
+    "audit": {
+      "path": "lean/ZkGadgets/Audit.lean",
+      "sha256": "9a4e20f9f892909c2bac1a42cc23e71af0e54dc11ba777204c895087b649201e"
+    },
+    "claim-audit": {
+      "path": "lean/ZkGadgets/ClaimAudit.lean",
+      "sha256": "a53db8561281e4d8d9d122e9a5ba3721749dea2f8cc40854078cfb168330b90a"
+    },
+    "gadget": {
+      "path": "examples/range-check/gadget.toml",
+      "sha256": "e743882be552d97c34b94d204cf377a9fc63920112782c1eec945b1c2023cf58"
+    },
+    "toolchain": {
+      "path": "lean/lean-toolchain",
+      "sha256": "ce4c4e3d87434b9663f46de25ce34b48a0cf0d392e0a320a0787b4674a2d7b61"
+    },
+    "lake-manifest": {
+      "path": "lean/lake-manifest.json",
+      "sha256": "d216a7ebbbfeda85e885d3b74f02d3116f22680df29493e59187c8ce58322946"
+    }
+  },
+  "propositions": [
+    {
+      "declaration": "range_check_existential_iff_val_lt",
+      "statement": "∀ (p : ℕ) [NeZero p] (x : ZMod p), (∃ k : Fin 256, ((k.val : ℕ) : ZMod p) = x) ↔ ZMod.val x < 256",
+      "artifact_id": "proof",
+      "trust": "kernel",
+      "axioms": [
+        "propext",
+        "Quot.sound"
+      ]
+    },
+    {
+      "declaration": "range_check_8bit_val_lt_without_prime_bound",
+      "statement": "∀ (p : ℕ) [Fact (Nat.Prime p)] (x : ZMod p) (bits : Fin 8 → ZMod p), (∀ i : Fin 8, bits i * (bits i - 1) = 0) → (∑ i : Fin 8, bits i * (2 : ZMod p) ^ (i : ℕ)) = x → ZMod.val x < 256",
+      "artifact_id": "proof",
+      "trust": "kernel",
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "declaration": "range_check_8bit_canonical",
+      "statement": "∀ (p : ℕ) [Fact (Nat.Prime p)] (x b0 b1 b2 b3 b4 b5 b6 b7 : ZMod p), p > 256 → b0 * b0 - b0 = 0 → b1 * b1 - b1 = 0 → b2 * b2 - b2 = 0 → b3 * b3 - b3 = 0 → b4 * b4 - b4 = 0 → b5 * b5 - b5 = 0 → b6 * b6 - b6 = 0 → b7 * b7 - b7 = 0 → b0 + 2 * b1 + 4 * b2 + 8 * b3 + 16 * b4 + 32 * b5 + 64 * b6 + 128 * b7 - x = 0 → ZMod.val x < 256 ∧ ∀ i : Fin 8, (![b0, b1, b2, b3, b4, b5, b6, b7] : Fin 8 → ZMod p) i = if x.val.testBit i.val then (1 : ZMod p) else 0",
+      "artifact_id": "proof",
+      "trust": "kernel",
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "declaration": "range_check_zmod251_noncanonical_witness",
+      "statement": "let bits : Fin 8 → ZMod 251 := ![1, 1, 0, 1, 1, 1, 1, 1]; (∀ i : Fin 8, bits i * (bits i - 1) = 0) ∧ (∑ i : Fin 8, bits i * (2 : ZMod 251) ^ (i : ℕ)) = (0 : ZMod 251) ∧ ZMod.val (0 : ZMod 251) < 256 ∧ ¬ (∀ i : Fin 8, bits i = if (0 : ZMod 251).val.testBit i.val then (1 : ZMod 251) else 0)",
+      "artifact_id": "proof",
+      "trust": "kernel",
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    }
+  ],
+  "heuristics": [],
+  "cost_ledger": []
+}
