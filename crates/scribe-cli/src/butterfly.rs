@@ -20,8 +20,9 @@ enum ButterflyCommand {
         candidate: PathBuf,
         #[arg(long)]
         output: PathBuf,
-        #[arg(long, default_value = "lean")]
-        lake_dir: PathBuf,
+        /// Lake project directory (default: $LAKE_DIR, then lean).
+        #[arg(long)]
+        lake_dir: Option<PathBuf>,
         #[arg(long, default_value_t = 120)]
         check_seconds: u64,
     },
@@ -32,9 +33,9 @@ struct RunArgs {
     /// New directory for the report and Lean verification evidence.
     #[arg(long)]
     output: PathBuf,
-    /// Trusted local Lake project containing the bundled Butterfly model.
-    #[arg(long, default_value = "lean")]
-    lake_dir: PathBuf,
+    /// Trusted Lake project containing the model (default: $LAKE_DIR, then lean).
+    #[arg(long)]
+    lake_dir: Option<PathBuf>,
     #[arg(long, default_value_t = 6)]
     max_depth: usize,
     #[arg(long, default_value_t = 20000)]
@@ -133,7 +134,7 @@ fn execute(args: RunArgs, detail: bool) -> Result<(), String> {
     fs::create_dir(&args.output)
         .map_err(|e| format!("create new output directory {}: {e}", args.output.display()))?;
     let checker = butterfly::LeanChecker::new(
-        args.lake_dir,
+        crate::orchestrate::resolve_lake_path(args.lake_dir),
         args.output.clone(),
         Duration::from_secs(args.check_seconds),
     );
@@ -193,7 +194,12 @@ pub fn run(args: ButterflyArgs) -> i32 {
             output,
             lake_dir,
             check_seconds,
-        } => verify(candidate, output, lake_dir, check_seconds),
+        } => verify(
+            candidate,
+            output,
+            crate::orchestrate::resolve_lake_path(lake_dir),
+            check_seconds,
+        ),
     };
     match result {
         Ok(()) => 0,

@@ -2,7 +2,9 @@
 """Exercise the real CLI and Lean kernel. Run after cargo build -p scribe-cli."""
 import hashlib
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -45,16 +47,16 @@ with tempfile.TemporaryDirectory(prefix="ClaimRegression", dir=bench) as tempora
         "cost_ledger": [],
     }
 
-    def check(label, mutate, expected_error=None):
+    def check(label, mutate, expected_error=None, *, lake_dir=lake, env=None, cwd=repo):
         candidate = json.loads(json.dumps(package))
         mutate(candidate)
         path = directory / "package.json"
         path.write_text(json.dumps(candidate))
-        result = subprocess.run(
-            [str(binary), "claim", "verify", "--package", str(path),
-             "--root", str(repo), "--lake-dir", str(lake)],
-            cwd=repo, text=True, capture_output=True, timeout=120,
-        )
+        command = [str(binary), "claim", "verify", "--package", str(path), "--root", str(repo)]
+        if lake_dir is not None:
+            command += ["--lake-dir", str(lake_dir)]
+        result = subprocess.run(command, cwd=cwd, env=env, text=True,
+                                capture_output=True, timeout=120)
         if expected_error is None:
             assert result.returncode == 0, result.stderr
             receipt = json.loads(result.stdout)
@@ -77,7 +79,25 @@ with tempfile.TemporaryDirectory(prefix="ClaimRegression", dir=bench) as tempora
         }
         candidate["propositions"][0]["artifact_id"] = "decoy"
 
-    check("valid theorem binding", lambda p: None)
+    check("valid theorem binding via LAKE_DIR from another directory", lambda p: None,
+          cwd=directory, lake_dir=None, env=dict(os.environ, LAKE_DIR=str(lake)))
+    check("explicit --lake-dir overrides LAKE_DIR", lambda p: None,
+          cwd=directory, env=dict(os.environ, LAKE_DIR=str(directory / "missing")))
+
+    # Model a checker that reports success but exits before compiling the probe.
+    # The actual Lake build still runs for the trusted proof and audit modules.
+    shim = directory / "bin"
+    shim.mkdir()
+    lake_shim = shim / "lake"
+    lake_shim.write_text('#!/bin/sh\nif [ "$1" = env ]; then exit 0; fi\n'
+                         'exec "$SCRIBE_TEST_REAL_LAKE" "$@"\n')
+    lake_shim.chmod(0o755)
+    real_lake = shutil.which("lake")
+    assert real_lake, "Lake must be available to run this suite"
+    check("successful exit without compiled probe", lambda p: None,
+          "did not produce a compiled verification artifact",
+          env=dict(os.environ, PATH=str(shim) + os.pathsep + os.environ["PATH"],
+                   SCRIBE_TEST_REAL_LAKE=real_lake))
     check("declaration in another module", wrong_artifact,
           "claim declaration is not defined in its artifact module")
     check("wrong statement", lambda p: p["propositions"][0].update(statement="False"),
@@ -93,6 +113,9 @@ with tempfile.TemporaryDirectory(prefix="ClaimRegression", dir=bench) as tempora
     check("statement command injection",
           lambda p: p["propositions"][0].update(statement="True\ntheorem injected : True := by trivial"),
           "invalid claim statement")
+    check("custom tactics in nested statement terms",
+          lambda p: p["propositions"][0].update(statement="1 + 1 = (by exact 2 : Nat)"),
+          "only support plain by decide")
     check("changed proof hash",
           lambda p: p["artifacts"]["proof"].update(sha256="0" * 64),
           "SHA-256 mismatch")

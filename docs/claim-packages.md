@@ -48,19 +48,23 @@ the binding through the kernel, verifies that the theorem is defined in its
 named artifact module (not merely a transitive import), and checks actual transitive axioms against
 both the package declaration and the trusted allowlist. A successful JSON
 receipt includes the sealed package, probe, build transcript, toolchain, and
-Scribe's environment fingerprint. Failure exits 3 without emitting a receipt.
+Scribe's environment fingerprint. Lean must finish and produce a fresh compiled
+probe. An early success exit without the artifact fails with code 3 and no receipt.
 
 This first verifier accepts closed theorem declarations without universe
 parameters. Artifact sources must be inside the Lake project, with ASCII module
-paths. The toolchain declaration must match lean-toolchain exactly. Unchecked
+paths. The project defaults to `LAKE_DIR` or `lean` when `--lake-dir` is omitted.
+Statements may use plain `by decide` proof terms, as in bounded literals.
+Put any other tactics in the trusted proof module. The toolchain declaration
+must match lean-toolchain exactly. Unchecked
 metadata can be verified without rewriting its declaration; native_decide claims
 are rejected by this kernel-only path. Heuristics, costs, provenance, and the
 meaning of the target specification remain outside the check.
 
-Use this command only with trusted local Lean projects and sources: Lean
-elaboration can execute code. Receipts are local run records, not signed
-certificates or independently trusted verdicts. Re-run verification when
-consuming an untrusted receipt. The environment fingerprint covers local Lean
+Use this command only with trusted Lean projects, sources, and claim statements.
+Elaboration can execute code through imported syntax extensions. Receipts are
+local run records. Re-run verification with trusted inputs when consuming a
+receipt from elsewhere. The environment fingerprint covers local Lean
 sources, the toolchain and manifest; it is not a hermetic dependency snapshot
 and does not hash compiled dependencies or toolchain binaries. Pre/post checks
 reject observed input changes but do not provide filesystem snapshot isolation.

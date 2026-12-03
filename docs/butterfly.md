@@ -10,7 +10,8 @@ cargo run -p scribe-cli -- butterfly evaluate --output /tmp/butterfly-evaluation
 ```
 
 Run from the repository root with the repository's Lean/Lake toolchain and
-dependencies installed. `--lake-dir` selects the trusted local Lean project.
+dependencies installed. `--lake-dir` selects the trusted local Lean project
+and defaults to `LAKE_DIR` or `lean` when omitted.
 The output directory must not already exist: old verification evidence must not
 be mistaken for a new result. Each run writes `report.json`, `summary.txt`, a self-contained `report.html`,
 and the checker evidence. Open `report.html` locally to compare the original and

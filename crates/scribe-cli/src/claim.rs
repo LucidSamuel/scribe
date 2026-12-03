@@ -22,14 +22,15 @@ enum ClaimCommand {
         root: PathBuf,
     },
     /// Bind statements to Lean theorems and check their actual axioms.
-    /// Runs trusted local Lean code; does not verify heuristics or costs.
+    /// Runs trusted Lean projects and claim statements; does not verify heuristics or costs.
     Verify {
         #[arg(long)]
         package: PathBuf,
         #[arg(long)]
         root: PathBuf,
-        #[arg(long, default_value = "lean")]
-        lake_dir: PathBuf,
+        /// Lake project directory (default: $LAKE_DIR, then lean).
+        #[arg(long)]
+        lake_dir: Option<PathBuf>,
     },
 }
 
@@ -158,12 +159,25 @@ fn verify(package: ClaimPackage, root: &Path, lake: &Path) -> Result<serde_json:
     let dir = scratch.join(format!("Claim{}_{nonce}", std::process::id()));
     fs::create_dir(&dir).map_err(|e| e.to_string())?;
     let file = dir.join("Probe.lean");
-    let result = (|| {
+    let artifact = dir.join("Probe.olean");
+    let result = (|| -> Result<String, String> {
         fs::write(&file, &probe).map_err(|e| e.to_string())?;
-        run_lake(
+        let log = run_lake(
             &lake,
-            &["env", "lean", file.to_str().ok_or("non-UTF8 probe path")?],
-        )
+            &[
+                "env",
+                "lean",
+                "-o",
+                artifact.to_str().ok_or("non-UTF8 probe artifact path")?,
+                file.to_str().ok_or("non-UTF8 probe path")?,
+            ],
+        )?;
+        // Lean code may exit successfully before the probe finishes. A fresh
+        // compiled module is required in addition to the process exit status.
+        if !fs::symlink_metadata(&artifact).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            return Err("Lean probe did not produce a compiled verification artifact".into());
+        }
+        Ok(log)
     })();
     let _ = fs::remove_dir_all(&dir);
     transcript.push_str(&result?);
@@ -197,7 +211,11 @@ pub(crate) fn run(args: ClaimArgs) {
                 package,
                 root,
                 lake_dir,
-            } => verify(read_package(&package)?, &root, &lake_dir),
+            } => verify(
+                read_package(&package)?,
+                &root,
+                &crate::orchestrate::resolve_lake_path(lake_dir),
+            ),
         }
     })();
     match result {

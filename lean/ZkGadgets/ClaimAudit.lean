@@ -5,6 +5,20 @@ Inputs are string literals: the statement is parsed as one term, never commands.
 The first version supports closed declarations without universe parameters. -/
 open Lean Elab Command Meta
 
+/-- Allow the kernel-driven `by decide` used in finite literals, but reject
+arbitrary tactic blocks before package text reaches the term elaborator. -/
+private partial def permitsClaimSyntax (stx : Syntax) : Bool :=
+  match stx with
+  | `(term| by decide) => true
+  | _ =>
+    let kind := stx.getKind
+    kind != ``Lean.Parser.Term.byTactic &&
+    kind != ``Lean.Parser.Term.byTactic' &&
+    kind != ``Lean.Parser.Tactic.tacticSeq &&
+    kind != ``Lean.Parser.Tactic.tacticSeq1Indented &&
+    kind != ``Lean.Parser.Tactic.tacticSeqBracketed &&
+    stx.getArgs.all permitsClaimSyntax
+
 elab "#audit_claim " decl:str statement:str declaredAxioms:str expectedModule:str : command => do
   liftTermElabM do
     let name := decl.getString.toName
@@ -21,6 +35,8 @@ elab "#audit_claim " decl:str statement:str declaredAxioms:str expectedModule:st
     let stx ← match Parser.runParserCategory (← getEnv) `term statement.getString with
       | .ok stx => pure stx
       | .error error => throwError "invalid claim statement: {error}"
+    unless permitsClaimSyntax stx do
+      throwError "claim statements only support plain by decide tactic blocks"
     let expected ← Term.elabType stx
     Term.synthesizeSyntheticMVarsNoPostponing
     let expected ← instantiateMVars expected

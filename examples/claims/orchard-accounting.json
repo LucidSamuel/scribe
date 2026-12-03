@@ -23,7 +23,7 @@
     },
     "claim-audit": {
       "path": "lean/ZkGadgets/ClaimAudit.lean",
-      "sha256": "f2e1e901e8275ae16cedfd62e0d8959594b6fb3d9217708def4db6d1d0e0b4ec"
+      "sha256": "a53db8561281e4d8d9d122e9a5ba3721749dea2f8cc40854078cfb168330b90a"
     },
     "accounting": {
       "path": "lean/ZkGadgets/Poseidon/Accounting.lean",

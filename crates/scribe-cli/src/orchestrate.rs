@@ -1,7 +1,7 @@
 //! Orchestration logic for `scribe demo`, `scribe judge`, and `scribe refute`.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process;
 
 use proof_pilot::backend::make_backend;
@@ -75,6 +75,13 @@ fn resolve_prompt_from(
 /// Resolve the lake dir: explicit `--lake-dir` → `$LAKE_DIR` → `lean`.
 pub(crate) fn resolve_lake_dir(explicit: Option<&str>) -> String {
     resolve_dir(explicit, std::env::var("LAKE_DIR").ok(), "lean")
+}
+
+/// Same precedence for commands that accept native filesystem paths.
+pub(crate) fn resolve_lake_path(explicit: Option<PathBuf>) -> PathBuf {
+    explicit
+        .or_else(|| std::env::var_os("LAKE_DIR").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("lean"))
 }
 
 /// Resolve the bundled examples dir (for `demo --live` assets):

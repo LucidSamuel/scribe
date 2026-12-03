@@ -7,6 +7,7 @@ Run: python3 scripts/test-butterfly.py
 import argparse
 import copy
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -22,13 +23,16 @@ def main():
     with tempfile.TemporaryDirectory(prefix="butterfly-integration-") as tmp:
         root = Path(tmp)
 
-        def run(command, output, *, candidate=None, lake_dir=lake, expect=0):
-            cmd = [binary, "butterfly", command, "--output", str(output), "--lake-dir", lake_dir]
+        def run(command, output, *, candidate=None, lake_dir=None, expect=0):
+            cmd = [binary, "butterfly", command, "--output", str(output)]
+            if lake_dir is not None:
+                cmd += ["--lake-dir", lake_dir]
             if candidate is not None:
                 source = output.with_suffix(".json")
                 source.write_text(json.dumps(candidate))
                 cmd += ["--candidate", str(source)]
-            completed = subprocess.run(cmd, capture_output=True, text=True, timeout=1000)
+            completed = subprocess.run(cmd, cwd=root, env=dict(os.environ, LAKE_DIR=lake),
+                                       capture_output=True, text=True, timeout=1000)
             assert completed.returncode == expect, (cmd, completed.returncode, completed.stdout, completed.stderr)
             return json.loads((output / "report.json").read_text()), completed.stdout
 
