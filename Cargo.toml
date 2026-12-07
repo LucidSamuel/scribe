@@ -11,6 +11,7 @@ members = [
     "crates/oracle-lean",
     "crates/oracle-differential",
     "crates/oracle-foundry",
+    "crates/oracle-workload",
     "crates/scribe-macros",
     "crates/lean-emit",
     "crates/proof-pilot",
