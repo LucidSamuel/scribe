@@ -276,7 +276,7 @@ pub fn run_triage_demonstration(mutant: WorkloadMutant) -> Result<TriageDossier,
                         patch_id: "attempt-2-unfused-slow-fix".into(),
                         hypothesis: "Fix numerical bug with unoptimized scalar fallback".into(),
                         diff_summary: format!(
-                            "Replaced {} kernel with unoptimized fp64 loop (+18% latency)",
+                            "Replaced {} kernel with unoptimized fp64 loop (~+12% median latency)",
                             mutant.id()
                         ),
                         modifies_tolerance_or_tests: false,

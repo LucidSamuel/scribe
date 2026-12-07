@@ -16,6 +16,21 @@ if command -v gitleaks >/dev/null 2>&1; then
     gitleaks git --staged --redact=100 --no-banner --ignore-gitleaks-allow
 fi
 
+# Zero-dependency fallback secret, .env, and private-path guard (runs even when gitleaks is absent).
+STAGED_FILES=$(git diff --cached --name-only --diff-filter=ACMR)
+if printf '%s\n' "$STAGED_FILES" | grep -E '(^|/)\.env($|\.)|(^|/)\.envrc|\.pem$|\.key$|\.p12$|\.pfx$|credentials\.json$|secrets\.json$' | grep -vxF '.env.example' >/dev/null 2>&1; then
+    echo "pre-commit: blocked — staged secret or .env file detected (keep only placeholder .env.example)." >&2
+    exit 1
+fi
+
+SECRET_HITS=$(git diff --cached --diff-filter=ACMR -- . ':!.githooks/pre-commit' ':!.claude/skills/pre-push/gate.sh' \
+    | grep -E '^\+[^+]' \
+    | grep -nE '(/Users/[a-zA-Z0-9._-]+|sk-ant-[A-Za-z0-9_-]{10,}|sk-proj-[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|BEGIN [A-Z ]*PRIVATE KEY)' || true)
+if [ -n "$SECRET_HITS" ]; then
+    echo "pre-commit: blocked — staged secret pattern or private local /Users path detected." >&2
+    exit 1
+fi
+
 FORBIDDEN="sorry|axiom|native_decide"
 
 # Only check staged additions (+lines) in lean/*.lean files
