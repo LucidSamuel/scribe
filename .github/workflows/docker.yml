@@ -9,91 +9,48 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository_owner }}/scribe
 
 jobs:
-  build-and-push:
-    name: build + push image
+  validate:
+    name: validate image without registry credentials
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-
     steps:
-      - uses: actions/checkout@v4
-
-      - name: set up docker buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: log in to ghcr
-        # PR builds validate the image but do not push, so no registry auth needed.
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: extract docker metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            # push :latest on every main-branch push
-            type=raw,value=latest,enable={{is_default_branch}}
-            # semver tags: v1.2.3 → 1.2.3, 1.2, 1
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            # short commit sha for traceability
-            type=sha,prefix=sha-
-
-      - name: build and push
-        uses: docker/build-push-action@v6
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Build local test image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
-          # build (validate) on PRs; build + push on main / tags.
-          push: ${{ github.event_name != 'pull_request' }}
-          load: ${{ github.event_name == 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          load: true
+          tags: scribe:cleanup-validated
           platforms: linux/amd64
           cache-from: type=gha
           cache-to: type=gha,mode=max
-          # target the final runtime stage explicitly
           target: runtime
-          build-args: |
-            UBUNTU_VERSION=24.04
-            RUST_VERSION=1.97.1
-
-      - uses: actions/setup-python@v5
-        if: github.event_name == 'pull_request'
+      - name: Check the unprivileged runtime
+        run: |
+          test "$(docker run --rm --network none scribe:cleanup-validated id -u)" = 10001
+          docker run --rm --network none scribe:cleanup-validated scribe demo --verify
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
-
-      - name: Prepare isolated proof-checking image
-        if: github.event_name == 'pull_request'
-        env:
-          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
-        run: |
-          BASE_IMAGE=$(printf '%s\n' "$IMAGE_TAGS" | head -n 1)
-          docker build --build-arg "BASE_IMAGE=$BASE_IMAGE" \
-            --tag scribe:pilot-isolated - < benchmark/protocol-pilot/Dockerfile
-
       - name: Isolated proof acceptance regressions
-        if: github.event_name == 'pull_request'
         env:
           SCRIBE_PILOT_DOCKER_TESTS: '1'
+          SCRIBE_PILOT_IMAGE: scribe:cleanup-validated
         run: python3 -m unittest discover -s scripts/tests -v
-
-      - name: Recompose a protocol root and refute a planted negative
-        if: github.event_name == 'pull_request'
+      - name: Check protocol proof and refutation replay
         run: |
           python3 scripts/protocol_pilot.py corpus/protocol/manifest.json --mode replay \
-            --docker-image scribe:pilot-isolated \
+            --docker-image scribe:cleanup-validated \
             --replay benchmark/protocol-pilot/smoke-replay.json \
             --job 16-evaluation_unique-decomposition-positive-0 \
             --job 33-evaluation_unique-direct-negative-0 \
@@ -106,3 +63,46 @@ jobs:
           assert report['outcomes']['checked_refutation'] == 1, report
           assert report['sessions'] == 2 and not report['empirical'], report
           PY
+
+  publish:
+    name: publish image
+    needs: validate
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) ||
+      (github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Extract image metadata
+        id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=sha,prefix=sha-
+      - name: Publish image from the validated revision
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          platforms: linux/amd64
+          cache-from: type=gha
+          target: runtime

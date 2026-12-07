@@ -73,9 +73,10 @@ Use this command only with trusted Lean projects, sources, and claim statements.
 Elaboration can execute code through imported syntax extensions. Receipts are
 local run records. Re-run verification with trusted inputs when consuming a
 receipt from elsewhere. The environment fingerprint covers local Lean
-sources, the toolchain and manifest; it is not a hermetic dependency snapshot
-and does not hash compiled dependencies or toolchain binaries. Pre/post checks
-reject observed input changes but do not provide filesystem snapshot isolation.
+sources, the Lake configuration, toolchain declaration and manifest.
+Compiled dependencies and toolchain binaries remain trusted inputs.
+Pre/post checks reject observed input changes during verification. Keep the
+checkout immutable throughout the run.
 
 Run the real-kernel rejection suite after building the CLI:
 
@@ -84,7 +85,7 @@ cargo build -p scribe-cli
 python3 scripts/test-claim-verification.py
 ```
 
-## HashSmash follow-up gates
+## Orchard model example
 
 The organizer profile, constants, resource model, scoring policy and claim
 schema are now pinned. The Orchard model includes a kernel-checked reference
@@ -95,20 +96,9 @@ Verify its example package with:
 cargo run -p scribe-cli -- claim verify --package examples/claims/orchard-model.json --root . --lake-dir lean
 ```
 
-See [the candidate audit](hashsmash-audit.md) for the submitted package's status,
-two concrete issues, and unresolved heuristic obligations. The model package
-does not certify the attack, skipped-round claims, or its score.
-
-Remaining work:
-1. Resolve the candidate's finite-cost and gcd-termination findings.
-2. Bind organizer experiment reports and judge prompts into portable evidence.
-3. Implement organizer export and check against the pinned organizer validator.
-4. Add the paired-lanes review dossier with heuristic-level findings.
-5. Prove the two-round parametrization and check a real full-output collision
-   when a witness is available.
-
-Attack construction stays in the separate competition candidate checkout. No organizer submission or external
-publishing is performed by this command.
+See [Orchard verification examples](hashsmash-audit.md) for the model,
+differential checks, and accounting example. The package covers the listed
+Lean declarations and their assumptions.
 
 ## Recursive cost correction
 

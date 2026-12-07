@@ -5,10 +5,9 @@
 //!
 //! Vendored from `crates/ragu_arithmetic/src/util.rs` (`bucket_lookup` and
 //! `msm`) at ragu revision `fc61822cf8c248d36b950c89817bf170d533a7f3`
-//! (`origin/main` of <https://github.com/tachyon-zcash/ragu>, the Phase C
-//! audit revision). Vendoring instead of depending: ragu pins rustc 1.97
-//! while this workspace pins 1.90.0, so a path/git dependency cannot build
-//! here (see Cargo.toml).
+//! (<https://github.com/tachyon-zcash/ragu>, the Phase C audit revision).
+//! Retained here as the pinned baseline for the MSM discrimination corpus.
+//! See `LICENSE-RAGU-MIT` for the upstream notice.
 //!
 //! Two deliberate deltas from upstream, both semantics-preserving:
 //!
@@ -17,9 +16,8 @@
 //!    unless ragu's `multicore` feature is enabled; parallelism never changes
 //!    the result, only the schedule.
 //! 2. The `CurveAffine` trait comes from crates.io `pasta_curves 0.5.1`
-//!    rather than ragu's pinned fork of the same crate (the fork's MSRV also
-//!    exceeds 1.90). `msm` is generic over `CurveAffine` and touches no
-//!    fork-specific API.
+//!    rather than ragu's pinned fork of the same crate. `msm` is generic over
+//!    `CurveAffine` and touches no fork-specific API.
 //!
 //! # Defects
 //!

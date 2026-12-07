@@ -14,6 +14,7 @@ import selectors
 import random
 import subprocess
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -158,6 +159,11 @@ class OpenAIChat:
         return json.loads(stdout)
 
 
+class NoProviderRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def http_worker():
     args = json.load(sys.stdin)
     payload = {"model": args["model"], "messages": [{"role": "user", "content": args["prompt"]}],
@@ -165,8 +171,12 @@ def http_worker():
     request = urllib.request.Request(args["endpoint"], json.dumps(payload).encode(),
                                      {"Authorization": "Bearer " + args["key"],
                                       "Content-Type": "application/json"})
-    with urllib.request.urlopen(request) as response:
-        result = json.loads(response.read(1_000_000))
+    try:
+        with urllib.request.build_opener(NoProviderRedirect()).open(request) as response:
+            result = json.loads(response.read(1_000_000))
+    except urllib.error.HTTPError as error:
+        # Response bodies and redirect locations may echo sensitive data.
+        raise SystemExit(f"provider HTTP {error.code}") from None
     usage = dict(result.get("usage") or {}, response_model=result.get("model"),
                  system_fingerprint=result.get("system_fingerprint"), request_id=result.get("id"))
     print(json.dumps([result["choices"][0]["message"]["content"], usage]))
@@ -266,8 +276,9 @@ def docker_image_id(image):
 
 def container_run(image, mounts, command, timeout):
     name = "scribe-pilot-" + uuid.uuid4().hex
+    # Match the runtime account that owns the packaged Lean dependency cache.
     argv = ["docker", "run", "--rm", "--pull", "never", "--name", name,
-            "--network", "none", "--read-only", "--user", "65534:65534",
+            "--network", "none", "--read-only", "--user", "10001:10001",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--env", "GIT_CONFIG_COUNT=1", "--env", "GIT_CONFIG_KEY_0=safe.directory",
             "--env", "GIT_CONFIG_VALUE_0=*",
@@ -357,6 +368,7 @@ def lean_checker(lake_dir, evidence, *, trusted_local_replay=False):
         for stale in (artifact, verified_artifact):
             stale.unlink(missing_ok=True)
         env = os.environ.copy()
+        env.pop("OPENAI_API_KEY", None)
         env["LEAN_PATH"] = str(evidence.resolve()) + os.pathsep + env.get("LEAN_PATH", "")
 
         def compile_file(input_path, output_path, trust=False):

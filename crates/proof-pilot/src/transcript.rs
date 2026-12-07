@@ -14,7 +14,8 @@
 //! `toolchain` comes from `journal.toolchain`.
 //! `mathlib_rev` is parsed from `<lake_dir>/lake-manifest.json`.
 
-use std::io;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Write};
 use std::path::Path;
 
 use crate::journal::SessionJournal;
@@ -51,7 +52,24 @@ pub fn save(journal: &SessionJournal, path: &str, mathlib_rev: Option<String>) -
     let json = serde_json::to_string_pretty(&transcript)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 
-    std::fs::write(path, json)
+    create_private(Path::new(path))?.write_all(json.as_bytes())
+}
+
+/// Open a transcript for writing with owner-only permissions on Unix.
+pub(crate) fn create_private(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        options.mode(0o600);
+        let file = options.open(path)?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        file.set_len(0)?;
+        Ok(file)
+    }
+    #[cfg(not(unix))]
+    options.truncate(true).open(path)
 }
 
 /// Deserialize a `Transcript` from a JSON file at `path`.
@@ -137,6 +155,14 @@ mod tests {
 
         let tmp = tempfile_path("transcript_round_trip");
         save(&journal, &tmp, mathlib_rev.clone()).expect("save failed");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&tmp).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
 
         let loaded = load(&tmp).expect("load failed");
 

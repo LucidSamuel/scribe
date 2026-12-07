@@ -6,6 +6,16 @@
 
 set -euo pipefail
 
+tracked_ignored=$(git -c core.quotePath=true ls-files -ci --exclude-per-directory=.gitignore)
+if [ -n "$tracked_ignored" ]; then
+    printf '%s\n' "pre-commit: remove ignored files from the Git index:" "$tracked_ignored" >&2
+    exit 1
+fi
+
+if command -v gitleaks >/dev/null 2>&1; then
+    gitleaks git --staged --redact=100 --no-banner --ignore-gitleaks-allow
+fi
+
 FORBIDDEN="sorry|axiom|native_decide"
 
 # Only check staged additions (+lines) in lean/*.lean files
@@ -15,10 +25,6 @@ ADDED=$(git diff --cached --diff-filter=ACMR -- 'lean/*.lean' 'lean/**/*.lean' \
 
 if [ -n "$ADDED" ]; then
     echo "pre-commit: blocked — found sorry, axiom, or native_decide in staged lean/ changes:"
-    echo ""
-    echo "$ADDED"
-    echo ""
-    echo "Remove these before committing. If this is the initial scaffold with"
-    echo "intentional sorry stubs, bypass with: git commit --no-verify"
+    echo "Review the staged Lean diff and move unfinished proofs to an ignored scratch directory."
     exit 1
 fi

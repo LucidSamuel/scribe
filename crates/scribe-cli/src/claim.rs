@@ -77,7 +77,7 @@ fn lean_string(value: &str) -> String {
 }
 
 fn run_lake(lake: &Path, args: &[&str]) -> Result<String, String> {
-    let result = Command::new("lake")
+    let result = proof_pilot::lean_runner::without_provider_credentials(&mut Command::new("lake"))
         .args(args)
         .current_dir(lake)
         .output()

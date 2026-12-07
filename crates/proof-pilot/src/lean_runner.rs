@@ -11,6 +11,26 @@ pub struct BuildResult {
     pub combined: String,
 }
 
+/// Keep configured model credentials out of Lean and its child processes.
+/// Run untrusted inputs in isolation even when these variables are absent.
+pub fn without_provider_credentials(command: &mut Command) -> &mut Command {
+    for name in [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_API_KEY_FILE",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "OPENAI_API_KEY_FILE",
+        "LEANSTRAL_API_KEY",
+        "LEANSTRAL_API_KEY_FILE",
+        "SCRIBE_API_KEY",
+        "SCRIBE_API_KEY_FILE",
+    ] {
+        command.env_remove(name);
+    }
+    command
+}
+
 /// Run `lake build` in the given directory and capture output.
 pub fn run_lake_build(working_dir: &Path) -> Result<BuildResult, std::io::Error> {
     run_command(Command::new("lake").arg("build").current_dir(working_dir))
@@ -66,7 +86,7 @@ pub fn run_lake_build_for_file(
 }
 
 fn run_command(command: &mut Command) -> Result<BuildResult, std::io::Error> {
-    let output = command.output()?;
+    let output = without_provider_credentials(command).output()?;
 
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();

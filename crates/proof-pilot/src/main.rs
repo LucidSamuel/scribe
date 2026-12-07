@@ -34,7 +34,7 @@ fn main() {
         eprintln!(
             "      openai-compat        Generic OpenAI-compatible (--base-url, optional auth)"
         );
-        eprintln!("  --api-key <key>               API key (or set env var per backend)");
+        eprintln!("  --api-key <key>               API key (legacy, prefer provider environment or *_FILE)");
         eprintln!("  --base-url <url>              API base URL (override default endpoint)");
         std::process::exit(1);
     }

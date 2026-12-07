@@ -7,27 +7,27 @@
 //! (Claude CLI, the Anthropic API, or any OpenAI-compatible endpoint). The loop
 //! edits the proof body, compiles the exact target file with `lake build`,
 //! feeds the errors (or structured LSP goal states) back to the model, and
-//! repeats until the **Lean kernel** accepts or the budget runs out. The model
-//! writes the proof; the kernel decides — "I proved it" means the kernel
-//! checked it.
+//! repeats until the local build succeeds or the budget runs out.
 //!
-//! ## Why trust the output
+//! ## What a successful run checks
 //!
-//! - **The kernel is the oracle.** Success is `lake build` exiting clean on the
-//!   exact target file — never the model's claim.
-//! - **Anti-cheat.** The patcher structurally cannot modify the theorem
-//!   statement (everything up to `:= by` comes from the file; the model only
-//!   fills the body, bounded by the next top-level command), and a token-aware
-//!   scan rejects `sorry` / `axiom` / `native_decide` in what would be spliced.
+//! - **Local build check.** The runner calls `lake build`, then compiles the
+//!   exact target file. A project's axiom audits and statement bindings govern
+//!   how its proof artifacts can be used.
+//! - **Proof editing.** The patcher preserves the theorem header text and
+//!   replaces the selected proof body. A token-aware scan rejects
+//!   `sorry`, `axiom` and `native_decide` in the replacement.
 //! - **Deterministic replay.** Every session yields a [`journal::SessionJournal`]
 //!   (optionally saved as versioned JSON via [`transcript`]) recording each
 //!   iteration — and under best-of-n sampling, every candidate plus the
 //!   acceptance index. [`replay`] re-applies a transcript without an LLM,
 //!   refusing on toolchain/Mathlib mismatch unless overridden.
-//! - **Best-of-n, soundness-free.** [`session::SessionConfig::samples_per_iter`]
+//! - **Best-of-n sampling.** [`session::SessionConfig::samples_per_iter`]
 //!   fires k attempts per iteration and lets the kernel filter: candidates are
-//!   deduplicated, tried shortest-first, first to build wins. A wrong candidate
-//!   costs a build, never a false acceptance.
+//!   deduplicated, tried shortest-first, and accepted on a successful build.
+//!
+//! Lean runs with the invoked account's system access. Use an isolated worker
+//! for generated or externally supplied input.
 //!
 //! ## Quick start (library)
 //!

@@ -1,5 +1,5 @@
 {
-  "repository": "https://github.com/Layr-Labs/hash-smash",
+  "repository": "https://github.com/Layr-Labs/hash-smash-pareto",
   "organizer_revision": "4ae50b1f4dcc5e0504430e5ba47077b4657575e8",
   "files": {
     "pareto/orchard-pallas-constants.json": "ab79bd05cbdcbe7c4c63ef7a4b95ffe8ec8938c1d71b49ceeebaf5b3f80aee62",

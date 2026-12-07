@@ -75,14 +75,15 @@ impl LspBridge {
         let script = find_script()?;
         let project = lean_project.to_str().ok_or("non-UTF-8 project path")?;
 
-        let mut child = Command::new("python3")
-            .arg(&script)
-            .arg(project)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .map_err(|e| format!("spawn lsp-server.py: {e}"))?;
+        let mut child =
+            crate::lean_runner::without_provider_credentials(&mut Command::new("python3"))
+                .arg(&script)
+                .arg(project)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .map_err(|e| format!("spawn lsp-server.py: {e}"))?;
 
         let stdin = child.stdin.take().ok_or("no stdin on child")?;
         let stdout = child.stdout.take().ok_or("no stdout on child")?;

@@ -119,11 +119,12 @@ pub fn store(dir: &Path, record: &CacheRecord) -> io::Result<PathBuf> {
 /// Read a record. Missing or corrupt files are simply misses.
 pub fn lookup(dir: &Path, fp: &str) -> Option<CacheRecord> {
     let text = std::fs::read_to_string(record_path(dir, fp)).ok()?;
-    serde_json::from_str(&text).ok()
+    let record: CacheRecord = serde_json::from_str(&text).ok()?;
+    (record.fingerprint == fp).then_some(record)
 }
 
-/// Fingerprint of the proof environment: `lean-toolchain`,
-/// `lake-manifest.json`, and every committed `.lean` source under the lake
+/// Fingerprint of the proof environment: `lean-toolchain`, `lakefile.toml`,
+/// `lake-manifest.json`, and local `.lean` sources under the lake
 /// project (excluding generated `Bench/` scratch files). A cached verdict is
 /// invalid the moment any of these change — a different Mathlib revision or
 /// an edited `Audit.lean` re-opens the question the kernel answered.
@@ -131,10 +132,12 @@ pub fn environment_fingerprint(lake_dir: &str) -> io::Result<String> {
     let lake = Path::new(lake_dir);
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
 
-    for meta in ["lean-toolchain", "lake-manifest.json"] {
+    for meta in ["lean-toolchain", "lakefile.toml", "lake-manifest.json"] {
         let p = lake.join(meta);
-        if let Ok(bytes) = std::fs::read(&p) {
-            entries.push((meta.to_string(), bytes));
+        match std::fs::read(&p) {
+            Ok(bytes) => entries.push((meta.to_string(), bytes)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
     }
 
@@ -378,6 +381,8 @@ mod tests {
         assert_eq!(rec.verdict, CachedVerdict::Sound);
         assert!(rec.audits.axioms_ok);
         assert!(verify_hit(&rec, lake.to_str().unwrap()).is_ok());
+        std::fs::copy(&path, record_path(&dir, "another-fingerprint")).unwrap();
+        assert!(lookup(&dir, "another-fingerprint").is_none());
 
         // evidence drift is detected, not trusted
         std::fs::write(&artifact, "theorem t : True := sorry").unwrap();
@@ -422,6 +427,10 @@ mod tests {
         std::fs::write(lake.join("ZkGadgets/Audit.lean"), "-- audit commands").unwrap();
         assert!(verify_hit(&rec, lake.to_str().unwrap()).is_ok());
         std::fs::write(lake.join("lean-toolchain"), "leanprover/lean4:v4.y").unwrap();
+        assert!(verify_hit(&rec, lake.to_str().unwrap()).is_err());
+
+        std::fs::write(lake.join("lean-toolchain"), "leanprover/lean4:v4.x").unwrap();
+        std::fs::write(lake.join("lakefile.toml"), "name = \"new-project\"").unwrap();
         assert!(verify_hit(&rec, lake.to_str().unwrap()).is_err());
 
         std::fs::remove_dir_all(&dir).ok();

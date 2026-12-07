@@ -950,7 +950,7 @@ fn build_prompt(lean_file: &str, source: &str, build_errors: &str, iteration: u3
 
 fn open_log(config: &SessionConfig) -> Option<fs::File> {
     config.transcript.as_ref().and_then(|p| {
-        fs::File::create(p)
+        crate::transcript::create_private(Path::new(p))
             .map_err(|e| eprintln!("[proof-pilot] warning: could not create transcript: {e}"))
             .ok()
     })

@@ -370,11 +370,12 @@ pub(crate) fn bind_and_audit(
     // 1. Build the artifact's MODULE green. This type-checks it with the
     //    kernel, executes every `#audit_*` command it declares, and produces
     //    the .olean the binding probe imports.
-    let build = process::Command::new("lake")
-        .args(["build", &module])
-        .current_dir(lake_dir)
-        .output()
-        .map_err(|e| format!("cannot run `lake build {module}` in {lake_dir}: {e}"))?;
+    let build =
+        proof_pilot::lean_runner::without_provider_credentials(&mut process::Command::new("lake"))
+            .args(["build", &module])
+            .current_dir(lake_dir)
+            .output()
+            .map_err(|e| format!("cannot run `lake build {module}` in {lake_dir}: {e}"))?;
     if !build.status.success() {
         let stdout = String::from_utf8_lossy(&build.stdout);
         let stderr = String::from_utf8_lossy(&build.stderr);
@@ -452,10 +453,11 @@ fn run_probe(lake_dir: &str, stem: &str, contents: &str) -> Result<(), String> {
         std::fs::create_dir_all(parent).map_err(|e| format!("cannot create {parent:?}: {e}"))?;
     }
     std::fs::write(&abs, contents).map_err(|e| format!("cannot write probe {abs:?}: {e}"))?;
-    let output = process::Command::new("lake")
-        .args(["env", "lean", &rel])
-        .current_dir(lake_dir)
-        .output();
+    let output =
+        proof_pilot::lean_runner::without_provider_credentials(&mut process::Command::new("lake"))
+            .args(["env", "lean", &rel])
+            .current_dir(lake_dir)
+            .output();
     let _ = std::fs::remove_file(&abs);
     let output = output.map_err(|e| format!("cannot run `lake env lean` in {lake_dir}: {e}"))?;
     if output.status.success() {

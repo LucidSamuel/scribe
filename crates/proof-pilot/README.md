@@ -13,13 +13,13 @@ decides.
 proof-pilot MyProject/Theorem.lean --lake-dir MyProject --max-iters 10
 ```
 
-## Why trust the output
+## What a successful run checks
 
-- **The kernel is the oracle.** Success is `lake build` exiting clean on the
-  exact target file — never the model's claim of success.
-- **Anti-cheat.** The patcher structurally cannot modify the theorem statement:
-  everything up to `:= by` comes from the file, the model only fills the body,
-  and the splice is bounded by the next top-level command. A token-aware scan
+- **Local build check.** The runner calls `lake build`, then compiles the
+  exact target file. Use the project's axiom audits and statement bindings
+  when relying on the resulting proof.
+- **Proof editing.** The patcher preserves the theorem header text and
+  replaces the selected proof body. A token-aware scan
   (comment- and string-skipping) rejects `sorry`, `axiom`, and `native_decide`
   in anything that would be spliced.
 - **Deterministic replay.** Every session produces a journal (optionally saved
@@ -28,16 +28,18 @@ proof-pilot MyProject/Theorem.lean --lake-dir MyProject --max-iters 10
   `--replay transcript.json` re-applies a session without calling any LLM, and
   refuses on Lean-toolchain or Mathlib-revision mismatch unless you pass
   `--allow-toolchain-mismatch`.
-- **Best-of-n sampling, soundness-free.** `--samples-per-iter K` fires K
-  attempts per iteration and lets the kernel filter: candidates are hash-
-  deduplicated, tried shortest-first, and the first to build wins. A wrong
-  candidate costs a build, never a false acceptance.
+- **Best-of-n sampling.** `--samples-per-iter K` tries K samples per iteration.
+  It deduplicates candidates, tests the shortest first, and keeps the first
+  candidate that passes the local build check.
+
+Lean runs with the invoked account's system access. Use an isolated worker
+for generated or externally supplied input.
 
 ## Backends
 
 `claude` (Claude CLI, default) · `anthropic` (Messages API) · `openai` ·
 any OpenAI-compatible endpoint (`openai-compat`, vLLM, ollama, hosted provers)
-via `--backend`, `--model`, `--api-key`, `--base-url`.
+via `--backend`, `--model` and `--base-url`. Supply credentials through the provider environment or its `*_FILE` variable. See the [Scribe security guide](https://github.com/LucidSamuel/scribe/blob/main/SECURITY.md) for details on provider data and executing Lean.
 
 ## Feedback modes
 

@@ -15,9 +15,10 @@ whole root; a compiler error, timeout or failed search is not a refutation.
 Live mode requires an existing Docker image supplied with `--docker-image`.
 Missing images or unavailable Docker fail before inference; there is no automatic
 fallback to unsandboxed execution. The image is resolved to an immutable ID and
-recorded. The current validated image is `scribe:pilot-isolated` (derived from `scribe:cleanup-validated`).
+recorded. CI runs the worker against the validated Scribe runtime image.
 
-The candidate runs as an unprivileged user in a container with networking off,
+The candidate runs as the unprivileged Scribe runtime account (UID 10001)
+in a container with networking off,
 read-only root and dependencies, all capabilities dropped, no new privileges,
 64-process/2-GiB/two-CPU limits and bounded writable tmpfs. Its only host mount
 is its input source, read-only. A compiler exit code or printed audit message
@@ -82,15 +83,16 @@ container user. Build it locally from the existing base image (no source context
 is sent):
 
 ```sh
-docker build --tag scribe:pilot-isolated - < benchmark/protocol-pilot/Dockerfile
+docker build --platform linux/amd64 --target runtime --tag scribe:cleanup-validated .
 ```
 
 ```sh
 python3 -m unittest discover -s scripts/tests -v
 python3 scripts/validate_protocol_corpus.py
-SCRIBE_PILOT_DOCKER_TESTS=1 python3 -m unittest discover -s scripts/tests -v
+SCRIBE_PILOT_DOCKER_TESTS=1 SCRIBE_PILOT_IMAGE=scribe:cleanup-validated \
+  python3 -m unittest discover -s scripts/tests -v
 python3 scripts/protocol_pilot.py corpus/protocol/manifest.json --mode replay \
-  --docker-image scribe:pilot-isolated \
+  --docker-image scribe:cleanup-validated \
   --replay benchmark/protocol-pilot/smoke-replay.json \
   --job 16-evaluation_unique-decomposition-positive-0 \
   --job 33-evaluation_unique-direct-negative-0 \
@@ -116,7 +118,7 @@ Supply `OPENAI_API_KEY` through the environment, not a command argument.
 
 ```sh
 python3 scripts/protocol_pilot.py corpus/protocol/manifest.json --mode live \
-  --docker-image scribe:pilot-isolated \
+  --docker-image scribe:cleanup-validated \
   --model "$MODEL" --input-price "$INPUT_PRICE" --output-price "$OUTPUT_PRICE" \
   --session-usd "$SESSION_CAP" --confirm-byte-token-bound \
   --output .local/protocol-pilot-live
