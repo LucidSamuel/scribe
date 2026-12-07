@@ -1,5 +1,8 @@
 //! Typed finite-model search. Search is an untrusted witness producer; only a
 //! separate checker can turn a witness into a rejected conservation claim.
+pub mod erc4626;
+pub mod solana_vault;
+
 use scribe_core::{
     Claim, Corpus, Diagnostics, Discrimination, Evidence, Instance, Oracle, Outcome, Reason,
     Verdict,

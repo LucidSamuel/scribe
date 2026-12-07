@@ -171,7 +171,3 @@ on #834.
   has been behind.
 - **If `scribe-core` needs changing, stop and report.** Phase B is watching the
   same contract; a core change requested by one domain is a Phase A defect.
-
-## Agent prompt
-
-See [`kickoff-prompts.md`](kickoff-prompts.md).

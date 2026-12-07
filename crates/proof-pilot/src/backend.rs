@@ -5,7 +5,10 @@
 //! the Claude CLI, the Anthropic Messages API, and any OpenAI-compatible
 //! endpoint (OpenAI, Leanstral, vLLM, ollama, etc.).
 
-use std::process::Command;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
 
 /// Trait for LLM backends that can complete proof attempts.
 ///
@@ -62,26 +65,48 @@ impl Backend for ClaudeCli {
         let mut cmd = Command::new("claude");
         cmd.env_remove("CLAUDECODE")
             .arg("-p")
-            .arg(prompt)
             .arg("--model")
-            .arg(&self.model);
+            .arg(&self.model)
+            .args([
+                "--tools",
+                "",
+                "--strict-mcp-config",
+                "--mcp-config",
+                r#"{"mcpServers":{}}"#,
+                "--setting-sources",
+                "",
+                "--no-session-persistence",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
 
         if let Some(sp) = system_prompt {
             cmd.arg("--system-prompt").arg(sp);
         }
 
-        let output = cmd
-            .output()
+        let mut child = cmd
+            .spawn()
             .map_err(|e| BackendError::RequestFailed(format!("spawn claude: {e}")))?;
+        let mut stdin = child.stdin.take().expect("piped Claude stdin");
+        let (output, sent) = std::thread::scope(|scope| {
+            let send = scope.spawn(move || stdin.write_all(prompt.as_bytes()));
+            (
+                child.wait_with_output(),
+                send.join().expect("Claude stdin writer"),
+            )
+        });
+        let output =
+            output.map_err(|e| BackendError::RequestFailed(format!("wait for claude: {e}")))?;
 
         if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(BackendError::RequestFailed(format!(
-                "claude exited {}: {stderr}",
+                "claude exited {}. Check the installed CLI version and authentication.",
                 output.status
             )));
         }
 
+        sent.map_err(|e| BackendError::RequestFailed(format!("write Claude prompt: {e}")))?;
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
@@ -133,22 +158,15 @@ impl Backend for AnthropicApi {
         }
 
         let url = format!("{}/v1/messages", self.base_url);
-        let resp = match ureq::post(&url)
-            .set("x-api-key", &self.api_key)
-            .set("anthropic-version", "2023-06-01")
-            .set("content-type", "application/json")
-            .send_string(&body.to_string())
-        {
-            Ok(r) => r,
-            Err(ureq::Error::Status(code, resp)) => {
-                let body = resp.into_string().unwrap_or_default();
-                return Err(BackendError::RequestFailed(format!(
-                    "HTTP {code}: {}",
-                    &body[..body.len().min(500)]
-                )));
-            }
-            Err(e) => return Err(BackendError::RequestFailed(format!("anthropic: {e}"))),
-        };
+        let resp = provider_response(
+            "anthropic",
+            provider_agent()
+                .post(&url)
+                .set("x-api-key", &self.api_key)
+                .set("anthropic-version", "2023-06-01")
+                .set("content-type", "application/json")
+                .send_string(&body.to_string()),
+        )?;
 
         let resp_text = resp
             .into_string()
@@ -160,12 +178,7 @@ impl Backend for AnthropicApi {
         val["content"][0]["text"]
             .as_str()
             .map(|s| s.to_string())
-            .ok_or_else(|| {
-                BackendError::ParseError(format!(
-                    "no content[0].text in response: {}",
-                    &resp_text[..resp_text.len().min(200)]
-                ))
-            })
+            .ok_or_else(|| BackendError::ParseError("no content[0].text in response".into()))
     }
 
     fn name(&self) -> &str {
@@ -238,23 +251,15 @@ impl Backend for OpenAiCompatible {
         }
 
         let url = format!("{}/chat/completions", self.base_url);
-        let mut req = ureq::post(&url).set("content-type", "application/json");
+        let mut req = provider_agent()
+            .post(&url)
+            .set("content-type", "application/json");
 
         if let Some(key) = &self.api_key {
             req = req.set("Authorization", &format!("Bearer {key}"));
         }
 
-        let resp = match req.send_string(&body.to_string()) {
-            Ok(r) => r,
-            Err(ureq::Error::Status(code, resp)) => {
-                let body = resp.into_string().unwrap_or_default();
-                return Err(BackendError::RequestFailed(format!(
-                    "HTTP {code}: {}",
-                    &body[..body.len().min(500)]
-                )));
-            }
-            Err(e) => return Err(BackendError::RequestFailed(format!("openai-compat: {e}"))),
-        };
+        let resp = provider_response("openai-compatible", req.send_string(&body.to_string()))?;
 
         let resp_text = resp
             .into_string()
@@ -267,10 +272,7 @@ impl Backend for OpenAiCompatible {
             .as_str()
             .map(|s| s.to_string())
             .ok_or_else(|| {
-                BackendError::ParseError(format!(
-                    "no choices[0].message.content in response: {}",
-                    &resp_text[..resp_text.len().min(200)]
-                ))
+                BackendError::ParseError("no choices[0].message.content in response".into())
             })
     }
 
@@ -281,6 +283,31 @@ impl Backend for OpenAiCompatible {
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
+fn provider_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new().redirects(0).build()
+}
+
+fn provider_response(
+    provider: &str,
+    response: Result<ureq::Response, ureq::Error>,
+) -> Result<ureq::Response, BackendError> {
+    let status = match response {
+        Ok(response) if (200..300).contains(&response.status()) => return Ok(response),
+        Ok(response) => response.status(),
+        Err(ureq::Error::Status(status, _)) => status,
+        Err(ureq::Error::Transport(error)) => {
+            return Err(BackendError::RequestFailed(format!(
+                "{provider} transport error: {:?}",
+                error.kind()
+            )));
+        }
+    };
+    // Gateways can echo headers or input data in an error response.
+    Err(BackendError::RequestFailed(format!(
+        "{provider} HTTP {status}"
+    )))
+}
+
 /// Resolve an API key from an explicit value or an environment variable.
 pub fn resolve_api_key(explicit: Option<&str>, env_var: &str) -> Option<String> {
     explicit
@@ -288,14 +315,51 @@ pub fn resolve_api_key(explicit: Option<&str>, env_var: &str) -> Option<String> 
         .or_else(|| std::env::var(env_var).ok())
 }
 
-/// Require an API key, resolving from an explicit value or environment variable.
+/// Require an API key. Resolve explicit values, environment values, then a
+/// secret-manager file named by the corresponding `*_FILE` variable.
 pub fn require_api_key(
     explicit: Option<&str>,
     env_var: &str,
     backend: &str,
 ) -> Result<String, String> {
-    resolve_api_key(explicit, env_var)
-        .ok_or_else(|| format!("{backend} backend requires --api-key or {env_var} env var"))
+    configured_api_key(explicit, env_var)?
+        .ok_or_else(|| format!("{backend} backend requires {env_var} or {env_var}_FILE"))
+}
+
+fn configured_api_key(explicit: Option<&str>, env_var: &str) -> Result<Option<String>, String> {
+    let non_empty = explicit.filter(|value| !value.is_empty());
+    if let Some(key) = resolve_api_key(non_empty, env_var).filter(|key| !key.is_empty()) {
+        return Ok(Some(key));
+    }
+    let file_var = format!("{env_var}_FILE");
+    let Some(path) = std::env::var_os(&file_var).filter(|path| !path.is_empty()) else {
+        return Ok(None);
+    };
+    read_api_key_file(Path::new(&path))
+        .map(Some)
+        .map_err(|reason| format!("{file_var}: {reason}"))
+}
+
+fn read_api_key_file(path: &Path) -> Result<String, String> {
+    const MAX_SECRET_BYTES: u64 = 4096;
+    let read_error = |error: std::io::Error| format!("cannot read API key file ({})", error.kind());
+    if !path.metadata().map_err(read_error)?.is_file() {
+        return Err("API key path must be a regular file".into());
+    }
+    let mut value = String::new();
+    File::open(path)
+        .map_err(read_error)?
+        .take(MAX_SECRET_BYTES + 1)
+        .read_to_string(&mut value)
+        .map_err(read_error)?;
+    if value.len() as u64 > MAX_SECRET_BYTES {
+        return Err("API key file exceeds 4096 bytes".into());
+    }
+    let key = value.trim_end_matches(['\r', '\n']);
+    if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Err("API key file must contain one non-empty token".into());
+    }
+    Ok(key.to_owned())
 }
 
 /// Default model for the `claude`/`anthropic` backends when `--model` is not
@@ -357,7 +421,12 @@ pub fn make_backend(
             let m = model.unwrap_or_else(|| "leanstral-v1".into());
             let url = base_url.unwrap_or_else(|| "http://localhost:8000/v1".into());
             Ok(Box::new(
-                OpenAiCompatible::new(m, api_key, url).with_name("leanstral-local".into()),
+                OpenAiCompatible::new(
+                    m,
+                    configured_api_key(api_key.as_deref(), "SCRIBE_API_KEY")?,
+                    url,
+                )
+                .with_name("leanstral-local".into()),
             ))
         }
         "openai-compat" => {
@@ -365,7 +434,12 @@ pub fn make_backend(
             let url =
                 base_url.ok_or_else(|| "openai-compat backend requires --base-url".to_string())?;
             Ok(Box::new(
-                OpenAiCompatible::new(m, api_key, url).with_name("openai-compat".into()),
+                OpenAiCompatible::new(
+                    m,
+                    configured_api_key(api_key.as_deref(), "SCRIBE_API_KEY")?,
+                    url,
+                )
+                .with_name("openai-compat".into()),
             ))
         }
         other => Err(format!(
@@ -452,5 +526,27 @@ mod tests {
     fn resolve_api_key_returns_none_when_missing() {
         let key = resolve_api_key(None, "_TEST_SCRIBE_NONEXISTENT_KEY");
         assert!(key.is_none());
+    }
+
+    #[test]
+    fn reads_single_token_secret_file_and_rejects_multiline_input() {
+        let path = std::env::temp_dir().join(format!("scribe-secret-file-{}", std::process::id()));
+        std::fs::write(&path, "test-token\r\n").unwrap();
+        assert_eq!(read_api_key_file(&path).unwrap(), "test-token");
+        std::fs::write(&path, "test-token\nsecond-line\n").unwrap();
+        assert!(read_api_key_file(&path).is_err());
+        std::fs::write(&path, "SAMPLE_KEY=test-token\nSAMPLE_OTHER=test-token\n").unwrap();
+        assert!(read_api_key_file(&path).is_err());
+        std::fs::write(&path, vec![b'a'; 4097]).unwrap();
+        assert!(read_api_key_file(&path).is_err());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn provider_error_does_not_include_response_content() {
+        let response = ureq::Response::new(401, "Unauthorized", "private test marker").unwrap();
+        let error =
+            provider_response("provider", Err(ureq::Error::Status(401, response))).unwrap_err();
+        assert_eq!(error.to_string(), "request failed: provider HTTP 401");
     }
 }

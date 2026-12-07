@@ -1,0 +1,13 @@
+[package]
+name = "oracle-foundry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Foundry test-suite mutation calibration oracle for Scribe"
+
+[dependencies]
+scribe-core = { path = "../scribe-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"

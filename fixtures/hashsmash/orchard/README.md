@@ -2,8 +2,9 @@
 
 The files under upstream/ are exact organizer JSON bytes at the revision in
 manifest.json. They are data/specification fixtures, not an attack engine.
-Their origin is the Layr-Labs/hash-smash repository; the constants identify
-zcash/halo2 halo2_poseidon 0.2.0 and the upstream source hash.
+Their origin is the [HashSmash Pareto repository](https://github.com/Layr-Labs/hash-smash-pareto/tree/4ae50b1f4dcc5e0504430e5ba47077b4657575e8).
+The constants identify zcash/halo2 halo2_poseidon 0.2.0 and the upstream
+source hash.
 
 The reference verifier is not vendored. Differential tests take its checkout
 path explicitly and check the verifier and constant-file hashes before loading
@@ -23,10 +24,6 @@ The differential suite uses seed 20261114 and covers 1,025 cases. Both input and
 expected output byte sequences are generated independently by Python using the
 organizer's canonical little-endian interface. The executable Lean checker is
 separate from the kernel-checked reference vector in Poseidon/Vectors.lean.
-
-submission-review.json is a read-only historical observation of Yukon status
-and local candidate hashes. It is not a signed review receipt or reusable proof
-certificate. The corresponding audit is docs/hashsmash-audit.md.
 
 Do not derive the full-round count from the profile's full_rounds field, which
 contains 56: the explicit round_selection and deployed reference define eight

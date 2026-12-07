@@ -115,11 +115,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         python3-pip \
     && rm -rf /var/lib/apt/lists/*
 
+# The runtime can write proof scaffolds and build outputs without root.
+RUN useradd --create-home --user-group --uid 10001 scribe \
+    && install -d -o scribe -g scribe /workspace
+
 # ── copy Lean toolchain + oleans ──
 COPY --from=lean-builder /opt/elan /opt/elan
 
 # Copy the pre-built Lean project (includes .lake/ with Mathlib oleans)
-COPY --from=lean-builder /lean /opt/lean-project
+COPY --from=lean-builder --chown=scribe:scribe /lean /opt/lean-project
 
 # ── copy Rust release binaries ──
 COPY --from=rust-builder /out/bin/ /usr/local/bin/
@@ -127,10 +131,13 @@ COPY --from=rust-builder /out/bin/ /usr/local/bin/
 # ── copy support files ──
 COPY prompts/ /opt/scribe/prompts/
 COPY examples/ /opt/scribe/examples/
+COPY LICENSE-MIT crates/oracle-differential/LICENSE-RAGU-MIT /usr/share/licenses/scribe/
 
 # PATH: elan-managed lake + lean take precedence; /usr/local/bin has scribe, proof-pilot
 ENV PATH="/opt/elan/bin:${PATH}" \
     ELAN_HOME="/opt/elan" \
+    HOME="/home/scribe" \
+    SCRIBE_CACHE_DIR="/home/scribe/.cache/scribe" \
     LAKE_DIR="/opt/lean-project" \
     SCRIBE_PROMPTS_DIR="/opt/scribe/prompts" \
     SCRIBE_EXAMPLES_DIR="/opt/scribe/examples"
@@ -142,10 +149,12 @@ RUN TOOLCHAIN="$(cat /opt/lean-project/lean-toolchain)" \
     && elan default "$TOOLCHAIN" \
     && lean --version \
     && lake --version \
+    && chmod -R a+rX /opt/elan \
     && rm -rf /opt/lean-project/ZkGadgets/Bench
 
 # Default working directory for user-supplied circuits / proofs
 WORKDIR /workspace
+USER scribe
 
 # Expose help text as the default CMD; override with any subcommand.
 # e.g.  docker run ghcr.io/lucidsamuel/scribe:latest scribe demo

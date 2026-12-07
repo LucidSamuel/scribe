@@ -7,6 +7,7 @@ mod check;
 mod citations;
 mod claim;
 mod corpus_ops;
+mod foundry;
 mod orchestrate;
 mod verdict;
 
@@ -26,6 +27,8 @@ enum Commands {
     Claim(claim::ClaimArgs),
     /// Find and independently check conservation-breaking rule mutations.
     Butterfly(butterfly::ButterflyArgs),
+    /// Calibrate a Foundry Solidity test suite against semantic mutants.
+    Foundry(foundry::FoundryArgs),
     /// Run the range-check demonstration pipeline (no Lean or API key required
     /// by default).
     ///
@@ -128,7 +131,11 @@ mod demo_cmd {
         pub model: Option<String>,
 
         /// API key for --live backend.
-        #[arg(long, value_name = "KEY")]
+        #[arg(
+            long,
+            value_name = "KEY",
+            help = "API key (legacy, prefer provider environment or *_FILE)"
+        )]
         pub api_key: Option<String>,
 
         /// API base URL override for --live.
@@ -182,7 +189,11 @@ mod refute_cmd {
         pub model: Option<String>,
 
         /// API key for the selected backend.
-        #[arg(long, value_name = "KEY")]
+        #[arg(
+            long,
+            value_name = "KEY",
+            help = "API key (legacy, prefer provider environment or *_FILE)"
+        )]
         pub api_key: Option<String>,
 
         /// API base URL override.
@@ -245,7 +256,11 @@ mod judge_cmd {
         pub model: Option<String>,
 
         /// API key for the selected backend.
-        #[arg(long, value_name = "KEY")]
+        #[arg(
+            long,
+            value_name = "KEY",
+            help = "API key (legacy, prefer provider environment or *_FILE)"
+        )]
         pub api_key: Option<String>,
 
         /// API base URL override.
@@ -314,7 +329,11 @@ mod corpus_cmd {
         pub model: Option<String>,
 
         /// API key for the selected backend.
-        #[arg(long, value_name = "KEY")]
+        #[arg(
+            long,
+            value_name = "KEY",
+            help = "API key (legacy, prefer provider environment or *_FILE)"
+        )]
         pub api_key: Option<String>,
 
         /// API base URL override.
@@ -388,6 +407,7 @@ fn main() {
     match cli.command {
         Commands::Claim(args) => claim::run(args),
         Commands::Butterfly(args) => std::process::exit(butterfly::run(args)),
+        Commands::Foundry(args) => std::process::exit(foundry::run(args)),
         Commands::Demo(args) => {
             orchestrate::run_demo(args);
         }

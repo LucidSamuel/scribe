@@ -1,6 +1,8 @@
 import ZkGadgets.Audit
 import ZkGadgets.ClaimAudit
 import ZkGadgets.Butterfly.Examples
+import ZkGadgets.Butterfly.SolanaVault
+import ZkGadgets.Butterfly.Erc4626Vault
 import ZkGadgets.Field
 import ZkGadgets.RangeCheck
 import ZkGadgets.ConditionalSelect

@@ -7,7 +7,22 @@ Rust search. It uses no model service or API key.
 ```sh
 cargo run -p scribe-cli -- butterfly demo --output /tmp/butterfly-demo
 cargo run -p scribe-cli -- butterfly evaluate --output /tmp/butterfly-evaluation
+cargo run -p scribe-cli -- butterfly demo --domain solana-vault --output /tmp/butterfly-solana
+cargo run -p scribe-cli -- butterfly demo --domain evm-erc4626 --output /tmp/butterfly-erc4626
 ```
+
+Select a bundled protocol domain with `--domain trading|solana-vault|evm-erc4626`
+(default: `trading`):
+
+- `trading`: finite 4-account resource-trading conservation model (`Butterfly.Model`).
+- `solana-vault`: bounded Solana SPL / Anchor vault model (`Butterfly.SolanaVault`)
+  covering `saturating_sub` fee underflow, duplicate mutable account aliasing
+  (`from == to`), missing authority checks on fee sweeps, and Token-2022 transfer-fee
+  debit mismatches, alongside three Lean-proved safe controls.
+- `evm-erc4626`: bounded Ethereum ERC-4626 tokenized vault model
+  (`Butterfly.Erc4626Vault`) covering ceiling-rounding bugs on deposit and redeem,
+  relaxed share-solvency guards, and reentrancy double-redemption, alongside
+  three Lean-proved safe controls.
 
 Run from the repository root with the repository's Lean/Lake toolchain and
 dependencies installed. `--lake-dir` selects the trusted local Lean project

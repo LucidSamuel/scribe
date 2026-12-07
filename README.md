@@ -21,7 +21,7 @@
 [Usage](#usage) ·
 [Proven Gadgets](#proven-gadgets) ·
 [Architecture](docs/architecture.md) ·
-[Why](docs/why.md)
+[Security](SECURITY.md)
 
 </div>
 
@@ -31,12 +31,7 @@
 
 Zero-knowledge circuits are notoriously hard to get right: a single under-constrained gate is a soundness bug that no amount of testing reliably catches. **scribe** turns the soundness of a ZK gadget into a theorem and proves it using a large language model to *write* the proof and the **Lean 4 kernel** to *check* it.
 
-> [!IMPORTANT]
-> The Lean kernel is the oracle, not the LLM. `proof-pilot` builds the Lake project and then compiles the exact target file. The real guarantee is an `#audit_axioms` gate compiled next to every theorem: it runs the kernel's own axiom tracking and **fails the build unless the proof's axiom set is a subset of `{propext, Classical.choice, Quot.sound}`**. So `sorry`, `admit`, `axiom`, or `native_decide` cannot survive — not even reached transitively through a dependency. Fast textual scans in `proof-pilot`, a pre-commit hook, and CI are a pre-filter; the axiom gate is the source of truth.
-
-The main assurance mechanisms are:
-
-- **Sound by construction.** Every proof in this repo is checked by the Lean 4 kernel, and an `#audit_axioms` gate next to each theorem runs the engine behind `#print axioms` at build time, rejecting anything that depends on more than the three standard axioms. That catches a transitive `sorryAx` (what `sorry`/`admit` elaborate to) or `native_decide`'s `ofReduceBool` reached through any dependency — which a textual grep cannot. See [`Audit.lean`](lean/ZkGadgets/Audit.lean).
+- **Kernel-checked evidence.** Scribe's bundled claim proofs use [`#audit_axioms`](lean/ZkGadgets/Audit.lean) to check transitive dependencies against `{propext, Classical.choice, Quot.sound}`. Claim packages also bind the declaration to the exact proposition and replay the local kernel declarations. See the [security guide](SECURITY.md) for the execution boundary.
 - **Specs audited, not just proofs.** A kernel-checked proof of a meaningless statement proves nothing, so a dual-sided **verdict engine** probes the statements themselves at build time: `#audit_uses` / `#audit_requires` (C1) flag decorative or dropped hypotheses — written into a Lean file they fail the build; in the record/cache pipeline, *dropped* hypotheses are caught structurally by the kernel-checked binding probe (the statement regenerated from the IR carries every constraint hypothesis and must match definitionally), while `#audit_uses` runs as a reported, non-gating probe for *decorative* ones; `#audit_falsifiable` (C2) requires a kernel-checked refutation of the conclusion at a finite-model instantiation, killing vacuously-true specs; `#audit_satisfiable` (C3) requires a witness satisfying every constraint, killing impossible-antecedent specs. C2/C3 witnesses show that the tested constraints can hold and the conclusion can fail; C1 reports hypothesis use, which does not establish logical necessity or fidelity to the intended specification. `scribe refute` (C4) completes the dual side: an adversarial LLM loop attacks the spec itself, hunting for a kernel-checked counterexample — a checked counterexample refutes the precise claim, while surviving a bounded search remains inconclusive.
 - **Automated.** An LLM drives a closed feedback loop, edit the proof, compile, read the errors (or structured LSP goal states), repeat until the kernel accepts or the budget runs out.
 - **Real circuits.** `frontend-ragu` extracts Ragu constraints and checks its counts against the host framework; the resulting circuit claims can use the same verdict path as TOML inputs.
@@ -56,7 +51,7 @@ A second adapter, **`oracle-differential`**, measures finite MSM comparisons; th
 
 ### Docker (fastest)
 
-The published image bundles the Rust binaries, the Lean toolchain, and pre-cached Mathlib oleans, so there is no ~30-minute cold Mathlib build.
+The published image bundles the Rust binaries, the Lean toolchain, and pre-cached Mathlib oleans. The offline demo needs no model credentials.
 
 ```sh
 # five-minute demo: dry-run the range-check gadget proof (no API key needed)
@@ -64,23 +59,23 @@ docker run --rm ghcr.io/lucidsamuel/scribe:latest scribe demo
 
 # judge a circuit claim (requires an API backend)
 docker run --rm \
-  -e ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" \
-  -v "$(pwd)":/workspace \
+  --env-file .env \
+  --mount "type=bind,src=$(pwd)/examples/range-check/gadget.toml,dst=/workspace/gadget.toml,readonly" \
   ghcr.io/lucidsamuel/scribe:latest \
-  scribe judge --gadget /workspace/examples/range-check/gadget.toml --backend anthropic
+  scribe judge --gadget /workspace/gadget.toml --backend anthropic
 ```
 
-See the [Docker](#docker) section for tags and local builds.
+Use the [blank environment template](.env.example) for local Docker runs. The [security guide](SECURITY.md) covers secret files, live-provider data, and the Lean execution boundary.
 
 ### From source
 
 > [!NOTE]
-> The Rust workspace builds with a stable toolchain. The Lean side requires [elan](https://github.com/leanprover/elan) (the Lean version manager); the pinned toolchain is `leanprover/lean4:v4.30.0-rc2`.
+> The Rust toolchain is pinned in `rust-toolchain.toml`. The Lean side requires [elan](https://github.com/leanprover/elan) (the Lean version manager); the pinned toolchain is `leanprover/lean4:v4.30.0-rc2`.
 
 ```sh
 # Rust workspace
-cargo check --workspace
-cargo test  --workspace
+cargo check --locked --workspace
+cargo test --locked --workspace
 
 # Lean proofs
 curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh   # install elan (mac/linux)
@@ -90,7 +85,7 @@ lake build              # should exit 0 with no warnings — every gadget proof 
 ```
 
 > [!TIP]
-> Running `scribe` or `proof-pilot` against a live model needs a backend. The default backend shells out to the `claude` CLI; pass `--backend openai|anthropic|...` plus `--api-key` / `--model` to use a hosted API instead. Run `scribe --help` or invoke `proof-pilot` without arguments for usage.
+> Live commands default to the `claude` CLI. Select a direct HTTP backend with `--backend anthropic` or `--backend openai` and provide its key through the environment or a mounted secret file. See the [security guide](SECURITY.md) for the supported variables and input-handling requirements.
 
 ## Usage
 
@@ -186,17 +181,36 @@ Run verification only on trusted local Lean projects. See
 
 ### `scribe butterfly`
 
-Search typed state-machine rule mutations, independently check concrete
-conservation-breaking traces and baseline divergence in Lean, and emit a
+Search typed state-machine rule mutations across trading, Solana SPL/Anchor
+vault, and Ethereum ERC-4626 vault models, independently check concrete
+invariant-breaking traces and baseline divergence in Lean, and emit a
 self-contained `report.html` evidence diff (no API key required):
 
 ```sh
 cargo run -p scribe-cli -- butterfly demo --output /tmp/butterfly-demo
-cargo run -p scribe-cli -- butterfly evaluate --output /tmp/butterfly-evaluation
+cargo run -p scribe-cli -- butterfly demo --domain solana-vault --output /tmp/butterfly-solana
+cargo run -p scribe-cli -- butterfly demo --domain evm-erc4626 --output /tmp/butterfly-erc4626
 ```
 
-See [Butterfly reports](docs/butterfly.md) for the model, mutation taxonomy, and
-verification boundary.
+See [Butterfly reports](docs/butterfly.md) for the models, mutation taxonomy,
+and verification boundary.
+
+### `scribe foundry calibrate`
+
+Wrap an existing Foundry (`forge test`) Solidity test suite as a calibrated
+`scribe_core::Oracle`, run semantic mutants from `mutants.json`, flag escaped
+harmful mutants with exit code `2` (`ESCAPE ALARM`), and emit a self-contained
+`report.html`:
+
+```sh
+cargo run -p scribe-cli -- foundry calibrate \
+  --project examples/foundry-erc4626 \
+  --manifest examples/foundry-erc4626/mutants.json \
+  --output /tmp/scribe-foundry-calibration
+```
+
+See [Foundry calibration](docs/foundry-calibration.md) for classification rules
+and the bundled ERC-4626 escape-alarm example.
 
 ### Running the loop directly
 
@@ -232,11 +246,9 @@ bridge (`scribe verify` / `scribe init`), and `gadget-ir` compatibility crate we
 retired on 2026-10-09. The current CLI uses `circuit-ir` directly. `demo --live`
 uses the same range-check TOML input as the dry-run and checked demo.
 
-The complete prior implementation is preserved locally on
-`codex/archive-deferred-2026-10-09`, at commit
-`3584bd30031acf653e90947c485385c2e2b40f08`. It is also recoverable from Git
-history. The three Halva Lean proofs and extraction/spec fixtures remain as
-regression evidence; no Halva executable or upstream merge is needed to check them.
+The [last revision with the earlier implementation](https://github.com/LucidSamuel/scribe/tree/3584bd30031acf653e90947c485385c2e2b40f08)
+includes the retired commands. The three Halva Lean proofs and extraction
+fixtures remain available for regression checks.
 
 [NethermindEth/Halva #10](https://github.com/NethermindEth/Halva/pull/10) is an
 open multiplicative-generator predicate fix, not lookup extraction. It is not a
@@ -280,7 +292,7 @@ cargo run -p zkgadget-eval -- --backend claude --budget 5 \
 
 Honest limitations: the suite exercises algebraic gate constraints only (no lookup or permutation arguments — see the scope note above), and samples are independent reruns of the same nondeterministic loop, not seed-controlled.
 
-Results so far (claude-sonnet-5, two full-suite runs: a 1-sample A/B + a 3-sample variance run): **118/120 positive sessions proved, negatives refused 16/16, zero alarms**; no measurable quality difference between build and LSP feedback, and range-check-8 is the suite's only sub-1.0 pass@1 cell — see [`benchmark/RESULTS.md`](benchmark/RESULTS.md) for tables and caveats.
+The two recorded July runs used Claude Sonnet 5 on an earlier suite of 15 positive and two negative gadgets. They proved **118/120 positive sessions** and refused **16/16 negative sessions**. See [the benchmark report](benchmark/RESULTS.md) for the raw runs and their limits.
 
 ## Docker
 
@@ -299,7 +311,7 @@ docker build -t scribe:dev .
 docker run --rm scribe:dev scribe --help
 ```
 
-Tags: `latest` (main branch), `sha-<commit>` (per-commit), `v<semver>` (releases).
+Tags include `latest` for the default branch, `sha-<commit>` for published revisions, and version tags. Pin the image by digest for repeatable deployments.
 
 ## Project Structure
 
@@ -326,7 +338,7 @@ The complete crate inventory is in [architecture.md](docs/architecture.md).
 
 Contributions are welcome — please open an issue or PR on [GitHub](https://github.com/LucidSamuel/scribe).
 
-Before committing, enable the git hook that rejects any `sorry`, `axiom`, or `native_decide` added to Lean files (a fast pre-filter — the build's `#audit_axioms` gates are the real check):
+Enable the pre-commit hook to catch ignored files in the index and forbidden Lean tokens. It also scans staged changes when Gitleaks is installed.
 
 ```sh
 git config core.hooksPath .githooks
@@ -337,4 +349,4 @@ git config core.hooksPath .githooks
 
 ## License
 
-Licensed under the [MIT License](./LICENSE-MIT).
+Scribe is licensed under the [MIT License](LICENSE-MIT). The vendored Ragu MSM reference carries its [upstream notice](crates/oracle-differential/LICENSE-RAGU-MIT).
