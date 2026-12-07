@@ -18,6 +18,7 @@ use scribe_core::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashSet,
     fs,
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
@@ -63,10 +64,35 @@ impl MutantManifest {
     pub fn from_json(json: &str) -> Result<Self, String> {
         let manifest: Self =
             serde_json::from_str(json).map_err(|e| format!("invalid mutant manifest JSON: {e}"))?;
-        if manifest.corpus_version.trim().is_empty() {
+        manifest.validate()?;
+        Ok(manifest)
+    }
+
+    /// Validate manifest invariants: non-empty `corpus_version`, non-empty
+    /// mutant IDs, no reserved `"baseline"` ID, and no duplicate mutant IDs.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.corpus_version.trim().is_empty() {
             return Err("mutant manifest corpus_version must not be empty".into());
         }
-        Ok(manifest)
+        let mut seen_ids = HashSet::with_capacity(self.mutants.len());
+        for mutant in &self.mutants {
+            let trimmed = mutant.id.trim();
+            if trimmed.is_empty() {
+                return Err("mutant manifest contains an entry with an empty id".into());
+            }
+            if trimmed == "baseline" {
+                return Err(
+                    "mutant manifest id 'baseline' is reserved for the unmodified project".into(),
+                );
+            }
+            if !seen_ids.insert(mutant.id.as_str()) {
+                return Err(format!(
+                    "mutant manifest contains duplicate mutant id '{}'",
+                    mutant.id
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -596,10 +622,7 @@ pub fn classify_forge_output(output: &CommandOutput, patch_note: &str) -> Outcom
     let trimmed_combined = combined.trim();
 
     if output.exit_code == Some(0) {
-        if combined.contains("No tests to run")
-            || combined.contains("0 total tests")
-            || combined.contains("Ran 0 test suites")
-        {
+        if executed_zero_tests(&combined) {
             return Outcome::Undetermined(Reason {
                 summary: format!("forge test exited 0 but executed no tests ({patch_note})"),
             });
@@ -692,6 +715,38 @@ pub fn classify_forge_output(output: &CommandOutput, patch_note: &str) -> Outcom
     })
 }
 
+fn executed_zero_tests(combined: &str) -> bool {
+    if combined.contains("No tests to run") || combined.contains("Ran 0 test suites") {
+        return true;
+    }
+
+    // Parse complete integer counts preceding `" total tests"` so multi-digit
+    // totals ending in zero (e.g., `10 total tests`, `20 total tests`) are
+    // never misclassified as zero-test runs.
+    let bytes = combined.as_bytes();
+    let marker = " total tests";
+    let mut saw_total_tests = false;
+    let mut total_tests_sum: u64 = 0;
+    let mut search_from = 0;
+
+    while let Some(rel) = combined[search_from..].find(marker) {
+        let idx = search_from + rel;
+        let mut start = idx;
+        while start > 0 && bytes[start - 1].is_ascii_digit() {
+            start -= 1;
+        }
+        if start < idx {
+            if let Ok(count) = combined[start..idx].parse::<u64>() {
+                saw_total_tests = true;
+                total_tests_sum = total_tests_sum.saturating_add(count);
+            }
+        }
+        search_from = idx + marker.len();
+    }
+
+    saw_total_tests && total_tests_sum == 0
+}
+
 fn excerpt_lines(text: &str, max_lines: usize) -> String {
     text.lines()
         .map(str::trim)
@@ -748,8 +803,16 @@ pub fn calibrate<R: CommandRunner>(
     let positives = corpus.positives();
     let negatives = corpus.negatives();
 
-    let mut evaluated: Vec<(String, String, bool, u128, Outcome)> =
-        Vec::with_capacity(positives.len() + negatives.len());
+    struct EvaluatedRow {
+        subject: FoundrySubject,
+        id: String,
+        description: String,
+        expected_harmful: bool,
+        elapsed_ms: u128,
+        outcome: Outcome,
+    }
+
+    let mut evaluated: Vec<EvaluatedRow> = Vec::with_capacity(positives.len() + negatives.len());
 
     for inst in positives.iter().chain(negatives.iter()) {
         let start = Instant::now();
@@ -759,31 +822,32 @@ pub fn calibrate<R: CommandRunner>(
             None => ("Unmodified baseline project".to_string(), false),
             Some(m) => (m.description.clone(), m.expected_harmful),
         };
-        evaluated.push((
-            inst.id.0.clone(),
+        evaluated.push(EvaluatedRow {
+            subject: inst.subject.clone(),
+            id: inst.id.0.clone(),
             description,
             expected_harmful,
             elapsed_ms,
             outcome,
-        ));
+        });
     }
 
     struct CachedOracle<'a> {
-        rows: &'a [(String, String, bool, u128, Outcome)],
+        rows: &'a [EvaluatedRow],
     }
 
     impl Oracle<FoundryInvariantClaim> for CachedOracle<'_> {
         fn adjudicate(&self, _claim: &FoundryInvariantClaim, subject: &FoundrySubject) -> Outcome {
-            let key = subject
-                .mutant
-                .as_ref()
-                .map(|m| m.id.as_str())
-                .unwrap_or("baseline");
             self.rows
                 .iter()
-                .find(|(id, _, _, _, _)| id == key)
-                .map(|(_, _, _, _, outcome)| outcome.clone())
+                .find(|row| row.subject == *subject)
+                .map(|row| row.outcome.clone())
                 .unwrap_or_else(|| {
+                    let key = subject
+                        .mutant
+                        .as_ref()
+                        .map(|m| m.id.as_str())
+                        .unwrap_or("baseline");
                     Outcome::Undetermined(Reason {
                         summary: format!("missing cached outcome for '{key}'"),
                     })
@@ -794,15 +858,16 @@ pub fn calibrate<R: CommandRunner>(
     let discrimination = scribe_core::validate(&CachedOracle { rows: &evaluated }, corpus);
     let cases = evaluated
         .into_iter()
-        .map(
-            |(id, description, expected_harmful, elapsed_ms, outcome)| MutantCaseReport {
-                id,
-                description,
-                expected_harmful,
-                elapsed_ms,
-                verdict: Verdict::new(outcome, Discrimination::Measured(discrimination.clone())),
-            },
-        )
+        .map(|row| MutantCaseReport {
+            id: row.id,
+            description: row.description,
+            expected_harmful: row.expected_harmful,
+            elapsed_ms: row.elapsed_ms,
+            verdict: Verdict::new(
+                row.outcome,
+                Discrimination::Measured(discrimination.clone()),
+            ),
+        })
         .collect();
 
     FoundryCalibrationReport {
@@ -1083,6 +1148,167 @@ mod tests {
             &FoundrySubject::baseline(proj.path()),
         );
         assert!(matches!(out, Outcome::Undetermined(_)));
+    }
+
+    #[test]
+    fn multi_digit_total_tests_ending_in_zero_are_accepted_not_zero_test_undetermined() {
+        for stdout in [
+            "Ran 1 test suite in 4.2ms: 10 tests passed, 0 failed, 0 skipped (10 total tests)\n",
+            "Ran 2 test suites in 8.1ms: 20 tests passed, 0 failed, 0 skipped (20 total tests)\n",
+            "Ran 4 test suites in 12.0ms: 100 tests passed, 0 failed, 0 skipped (100 total tests)\n",
+            "Ran 1 test suite: 0 tests passed (0 total tests)\nRan 1 test suite: 10 tests passed (10 total tests)\n",
+        ] {
+            let out = classify_forge_output(
+                &CommandOutput {
+                    exit_code: Some(0),
+                    stdout: stdout.into(),
+                    stderr: String::new(),
+                    timed_out: false,
+                },
+                "baseline",
+            );
+            assert!(
+                matches!(out, Outcome::Accept(_)),
+                "expected Accept for stdout={stdout:?}, got {out:?}"
+            );
+        }
+
+        for stdout in [
+            "Ran 1 test suite in 1.0ms: 0 tests passed, 0 failed, 0 skipped (0 total tests)\n",
+            "Ran 0 test suites in 0.2ms: 0 tests passed, 0 failed, 0 skipped (0 total tests)\n",
+        ] {
+            let out = classify_forge_output(
+                &CommandOutput {
+                    exit_code: Some(0),
+                    stdout: stdout.into(),
+                    stderr: String::new(),
+                    timed_out: false,
+                },
+                "baseline",
+            );
+            assert!(
+                matches!(out, Outcome::Undetermined(_)),
+                "expected Undetermined for zero-test stdout={stdout:?}, got {out:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn manifest_rejects_duplicate_empty_and_reserved_baseline_ids() {
+        let dup_json = r#"{
+            "corpus_version": "dup-v1",
+            "mutants": [
+                {
+                    "id": "same-id",
+                    "description": "first",
+                    "file": "src/Vault.sol",
+                    "target": "totalShares -= s;",
+                    "replacement": "// a",
+                    "expected_harmful": true
+                },
+                {
+                    "id": "same-id",
+                    "description": "second",
+                    "file": "src/Vault.sol",
+                    "target": "return out;",
+                    "replacement": "return 0;",
+                    "expected_harmful": true
+                }
+            ]
+        }"#;
+        let err = MutantManifest::from_json(dup_json).unwrap_err();
+        assert!(
+            err.contains("duplicate mutant id 'same-id'"),
+            "unexpected error: {err}"
+        );
+
+        let baseline_json = r#"{
+            "corpus_version": "base-v1",
+            "mutants": [
+                {
+                    "id": "baseline",
+                    "description": "collides with baseline",
+                    "file": "src/Vault.sol",
+                    "target": "return out;",
+                    "replacement": "return 0;",
+                    "expected_harmful": true
+                }
+            ]
+        }"#;
+        let err = MutantManifest::from_json(baseline_json).unwrap_err();
+        assert!(err.contains("reserved"), "unexpected error: {err}");
+
+        let empty_id_json = r#"{
+            "corpus_version": "empty-v1",
+            "mutants": [
+                {
+                    "id": "   ",
+                    "description": "blank id",
+                    "file": "src/Vault.sol",
+                    "target": "return out;",
+                    "replacement": "return 0;",
+                    "expected_harmful": true
+                }
+            ]
+        }"#;
+        let err = MutantManifest::from_json(empty_id_json).unwrap_err();
+        assert!(err.contains("empty id"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn calibrate_keys_cache_by_full_subject_not_just_id() {
+        let proj = make_fixture_project();
+        let manifest = MutantManifest {
+            corpus_version: "dup-programmatic-v1".into(),
+            mutants: vec![
+                FoundryMutant {
+                    id: "dup-id".into(),
+                    description: "first mutant is caught".into(),
+                    file: "src/Vault.sol".into(),
+                    target: "totalShares -= s;".into(),
+                    replacement: "// dropped burn".into(),
+                    expected_harmful: true,
+                },
+                FoundryMutant {
+                    id: "dup-id".into(),
+                    description: "second mutant escapes".into(),
+                    file: "src/Vault.sol".into(),
+                    target: "(s * totalAssets) / totalShares".into(),
+                    replacement: "(s * totalAssets + totalShares - 1) / totalShares".into(),
+                    expected_harmful: true,
+                },
+            ],
+        };
+        let runner = MockRunner::new(|spec| {
+            let sol = fs::read_to_string(spec.cwd.join("src/Vault.sol")).unwrap();
+            if sol.contains("// dropped burn") {
+                Ok(CommandOutput {
+                    exit_code: Some(1),
+                    stdout: "[FAIL: burn] test_redeem()\nSuite result: FAILED. 0 passed; 1 failed; 0 skipped\n".into(),
+                    stderr: String::new(),
+                    timed_out: false,
+                })
+            } else {
+                Ok(CommandOutput {
+                    exit_code: Some(0),
+                    stdout: "[PASS] test_redeem()\nRan 1 test suite: 10 tests passed, 0 failed, 0 skipped (10 total tests)\n".into(),
+                    stderr: String::new(),
+                    timed_out: false,
+                })
+            }
+        });
+
+        let oracle = FoundryOracle::new(runner);
+        let corpus = FoundryMutationCorpus::from_manifest(proj.path().to_path_buf(), manifest);
+        let report = calibrate(&oracle, &corpus);
+
+        assert_eq!(report.discrimination.negatives_total, 2);
+        assert_eq!(report.discrimination.negatives_caught, 1);
+        assert!(report.discrimination.has_escapes());
+        assert_eq!(
+            report.discrimination.escaped,
+            vec![scribe_core::InstanceId::from("dup-id")]
+        );
     }
 
     #[test]
