@@ -10,36 +10,12 @@ lean/.lake/
 lean/ZkGadgets/Bench/
 benchmark/results/
 
-# Editor
-.DS_Store
-*.swp
-*.swo
-*~
-.vscode/
-.idea/
-
-# AI agent and local IDE directories
-.claude/
-.codex/
-.cursor/
-.gemini/
-.windsurf/
-.aider*
-# Ignore local prompt scratch files, but keep the project's system prompts —
-# proof-pilot / scribe-cli and the Docker image depend on lean-prover.md, and
-# `scribe refute` on lean-refuter.md.
+# Keep only the project's system prompts
 prompts/*
 !prompts/lean-prover.md
 !prompts/lean-refuter.md
 
-# Local notes and archived research checkouts (not active product inputs).
-NOTES.md
-golf/
-/corpus/clean/
-/corpus/submissions/
-/corpus/zk-golf-challenges/
-
-# Credentials and local configuration (never commit real .env files; keep only .env.example)
+# Credentials and local environment files (never commit real .env files; keep only .env.example)
 .env
 .env.*
 .envrc
@@ -47,7 +23,6 @@ golf/
 *.env
 *.env.*
 !/.env.example
-.mcp.json
 .netrc
 .pypirc
 .aws/
@@ -62,10 +37,7 @@ secrets.json
 *.p12
 *.pfx
 
-# Internal planning; never include in public commits.
-.local/
-
-# Python, ML, and Foundry local build/cache outputs
+# Python, ML, and Foundry build/cache outputs
 __pycache__/
 *.pyc
 *.pyo
@@ -79,5 +51,13 @@ venv/
 *.safetensors
 workload-gpu-report.json
 broadcast/
+
+# Editor, OS, and log files
+.DS_Store
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
 *.log
 *.transcript.json
