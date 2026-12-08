@@ -1,6 +1,72 @@
 //! Shared domain types for ML workload validation (numerical, perf, scheduling, triage).
 use serde::{Deserialize, Serialize};
 
+/// Lossless JSON-compatible serde codec for `f64` that preserves non-finite
+/// IEEE-754 values (`NaN`, `Infinity`, `-Infinity`) as distinct string markers
+/// instead of collapsing them to JSON `null`.
+pub mod serde_f64 {
+    use std::fmt;
+
+    use serde::de::{self, Visitor};
+    use serde::{Deserializer, Serializer};
+
+    pub fn serialize<S>(value: &f64, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        if value.is_nan() {
+            serializer.serialize_str("NaN")
+        } else if *value == f64::INFINITY {
+            serializer.serialize_str("Infinity")
+        } else if *value == f64::NEG_INFINITY {
+            serializer.serialize_str("-Infinity")
+        } else {
+            serializer.serialize_f64(*value)
+        }
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<f64, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct F64OrMarkerVisitor;
+
+        impl Visitor<'_> for F64OrMarkerVisitor {
+            type Value = f64;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a finite number or \"NaN\", \"Infinity\", or \"-Infinity\"")
+            }
+
+            fn visit_f64<E>(self, v: f64) -> Result<Self::Value, E> {
+                Ok(v)
+            }
+
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(v as f64)
+            }
+
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(v as f64)
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                match v {
+                    "NaN" => Ok(f64::NAN),
+                    "Infinity" | "+Infinity" | "inf" => Ok(f64::INFINITY),
+                    "-Infinity" | "-inf" => Ok(f64::NEG_INFINITY),
+                    other => Err(E::invalid_value(de::Unexpected::Str(other), &self)),
+                }
+            }
+        }
+
+        deserializer.deserialize_any(F64OrMarkerVisitor)
+    }
+}
+
 /// Supported frontier-training kernel families.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -132,7 +198,9 @@ impl InputRegime {
 /// Numerical tolerance policy (`|got - ref| <= atol + rtol * |ref|`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Tolerance {
+    #[serde(with = "serde_f64")]
     pub rtol: f64,
+    #[serde(with = "serde_f64")]
     pub atol: f64,
 }
 
@@ -151,11 +219,15 @@ impl Tolerance {
 /// Summary of numerical divergence between a candidate kernel and the fp64 reference.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NumericalDiff {
+    #[serde(with = "serde_f64")]
     pub max_abs_err: f64,
+    #[serde(with = "serde_f64")]
     pub max_rel_err: f64,
     pub non_finite_count: usize,
     pub worst_index: usize,
+    #[serde(with = "serde_f64")]
     pub worst_got: f64,
+    #[serde(with = "serde_f64")]
     pub worst_ref: f64,
     pub passed: bool,
 }

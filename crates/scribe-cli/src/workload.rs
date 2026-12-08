@@ -191,13 +191,15 @@ pub(crate) fn run(args: WorkloadArgs) -> i32 {
             } else {
                 print!("{summary}");
             }
-            if report.numerical.calibrated_discrimination.has_escapes()
-                || report.perf_discrimination.has_escapes()
-            {
+            let num = &report.numerical.calibrated_discrimination;
+            let perf = &report.perf_discrimination;
+            if num.has_escapes() || perf.has_escapes() {
                 2
             } else if matches!(report.perf_noisy_jitter_outcome, Outcome::Undetermined(_))
-                && report.numerical.calibrated_discrimination.negatives_caught
-                    == report.numerical.calibrated_discrimination.negatives_total
+                && num.negatives_caught == num.negatives_total
+                && num.positives_accepted == num.positives_total
+                && perf.negatives_caught == perf.negatives_total
+                && perf.positives_accepted == perf.positives_total
             {
                 0
             } else {

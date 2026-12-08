@@ -377,6 +377,7 @@ impl<'a> TieredScheduler<'a> {
         let worker_count = self.config.workers.max(1).min(total_jobs);
         let max_wall = Duration::from_millis(self.config.max_wall_ms);
         let use_cache = self.config.enable_cache && self.cache.is_some();
+        let exec_start = Instant::now();
 
         std::thread::scope(|scope| {
             for _ in 0..worker_count {
@@ -416,7 +417,7 @@ impl<'a> TieredScheduler<'a> {
 
                         // 2. Check wall-clock deadline before executing any work.
                         //    Unexecuted jobs are explicitly marked Undetermined.
-                        if start.elapsed() >= max_wall {
+                        if exec_start.elapsed() >= max_wall {
                             let res = JobResult {
                                 job_id: job.id.clone(),
                                 fingerprint: job.fingerprint.clone(),
@@ -448,13 +449,11 @@ impl<'a> TieredScheduler<'a> {
                                     job.estimated_cost_ms
                                 };
                                 if matches!(cached.outcome, Outcome::Reject(_)) {
-                                    let observed_ms =
-                                        worker_clock_ms.max(start.elapsed().as_millis() as u64);
                                     record_first_failure(
                                         &first_failure_ms,
                                         &first_failure_rank,
                                         &first_failure_id,
-                                        observed_ms,
+                                        worker_clock_ms,
                                         queue_rank,
                                         &job.id,
                                     );
@@ -492,13 +491,11 @@ impl<'a> TieredScheduler<'a> {
                         }
 
                         if matches!(outcome, Outcome::Reject(_)) {
-                            let observed_ms =
-                                worker_clock_ms.max(start.elapsed().as_millis() as u64);
                             record_first_failure(
                                 &first_failure_ms,
                                 &first_failure_rank,
                                 &first_failure_id,
-                                observed_ms,
+                                worker_clock_ms,
                                 queue_rank,
                                 &job.id,
                             );
@@ -933,7 +930,7 @@ mod tests {
         let scheduler = TieredScheduler::new(
             SchedulerConfig {
                 workers: 1,
-                max_wall_ms: 15,
+                max_wall_ms: 150,
                 early_stop_on_reject: true,
                 prioritize_by_discrimination: true,
                 enable_cache: true,
@@ -942,7 +939,7 @@ mod tests {
         );
 
         let report = scheduler.run(jobs, |job| {
-            std::thread::sleep(Duration::from_millis(25));
+            std::thread::sleep(Duration::from_millis(220));
             (accept("slow pass"), job.estimated_cost_ms)
         });
 

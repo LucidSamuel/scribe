@@ -421,6 +421,15 @@ impl Oracle<PerfRegressionClaim> for StatisticalPerfOracle {
             });
         }
 
+        if !self.config.max_cv_for_verdict.is_finite() || self.config.max_cv_for_verdict < 0.0 {
+            return Outcome::Undetermined(Reason {
+                summary: format!(
+                    "invalid max_cv_for_verdict configuration: {}",
+                    self.config.max_cv_for_verdict
+                ),
+            });
+        }
+
         if stats.baseline_mad_cv > self.config.max_cv_for_verdict
             || stats.candidate_mad_cv > self.config.max_cv_for_verdict
         {
@@ -437,6 +446,11 @@ impl Oracle<PerfRegressionClaim> for StatisticalPerfOracle {
         } else {
             self.config.max_slowdown_ratio
         };
+        if !threshold.is_finite() || threshold <= 0.0 {
+            return Outcome::Undetermined(Reason {
+                summary: format!("invalid max_slowdown_ratio threshold: {threshold}"),
+            });
+        }
 
         let detail_lines = vec![
             format!(
@@ -823,5 +837,30 @@ mod tests {
         assert_eq!(set.warmup_discarded, 2);
         assert_eq!(set.samples_ns.len(), 16);
         assert!(set.samples_ns.iter().all(|&ns| ns >= 1));
+    }
+
+    #[test]
+    fn non_finite_config_fails_closed_as_undetermined() {
+        let corpus = PerfCalibrationCorpus::default();
+        let pos = &corpus.positives()[0];
+
+        let nan_cv_oracle = StatisticalPerfOracle::new(PerfConfig {
+            max_cv_for_verdict: f64::NAN,
+            ..PerfConfig::default()
+        });
+        assert!(matches!(
+            nan_cv_oracle.adjudicate(&pos.claim, &pos.subject),
+            Outcome::Undetermined(_)
+        ));
+
+        let bad_threshold_oracle = StatisticalPerfOracle::new(PerfConfig {
+            max_slowdown_ratio: f64::NAN,
+            ..PerfConfig::default()
+        });
+        let bad_claim = PerfRegressionClaim::new(KernelKind::RmsNorm, "nan-budget", f64::NAN);
+        assert!(matches!(
+            bad_threshold_oracle.adjudicate(&bad_claim, &pos.subject),
+            Outcome::Undetermined(_)
+        ));
     }
 }

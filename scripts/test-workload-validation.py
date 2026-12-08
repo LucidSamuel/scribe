@@ -61,6 +61,19 @@ def main():
         assert "RESOLVED (VERIFIED FIX)" in triage_html
         print("PASS workload triage (delta-debug shrink + reward-hack rejection + resolved)", flush=True)
 
+        nan_triage_dir = base / "triage-nan"
+        run([
+            binary, "workload", "triage",
+            "--mutant", "fp8-gemm-zero-block-nan",
+            "--output", str(nan_triage_dir),
+        ])
+        nan_dossier = json.loads((nan_triage_dir / "dossier.json").read_text())
+        assert nan_dossier["final_status"] == "resolved", nan_dossier
+        init_diff = nan_dossier["shrink_trace"]["initial_diff"]
+        assert init_diff["max_abs_err"] == "Infinity", init_diff
+        assert init_diff["worst_got"] == "NaN", init_diff
+        print("PASS workload triage non-finite JSON serialization (fp8-gemm-zero-block-nan)", flush=True)
+
         dry_out = base / "gpu-dry-run.json"
         run([
             "python3", "examples/ml-workloads/triton_workload_bench.py",

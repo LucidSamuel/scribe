@@ -1011,8 +1011,9 @@ if _HAS_TRITON:
                 causal_ok = offs_n[None, :] <= offs_m[:, None]
 
             if MUTANT_MISSING_TAIL_MASK:
-                # Tail lanes beyond seq_len are left unmasked when q >= offs_n (or for padded keys).
-                valid = causal_ok
+                # Missing tail mask: padded tail keys (offs_n >= seq_len) leak into softmax
+                # on valid stored query rows, matching the PyTorch fallback semantics.
+                valid = causal_ok | (offs_n[None, :] >= seq_len)
             else:
                 valid = causal_ok & (offs_n[None, :] < seq_len)
 
@@ -1908,7 +1909,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
-    selected_kernels = tuple(args.kernel) if args.kernel else KERNEL_KINDS
+    selected_kernels = tuple(dict.fromkeys(args.kernel)) if args.kernel else KERNEL_KINDS
 
     if args.mode == "dry-run":
         report = build_dry_run_report(
@@ -1920,7 +1921,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print_summary(report)
         if args.output:
             with open(args.output, "w", encoding="utf-8") as fh:
-                json.dump(report, fh, indent=2)
+                json.dump(report, fh, indent=2, allow_nan=False)
                 fh.write("\n")
             print(f"\nWrote dry-run plan JSON to {args.output}")
         return 0
@@ -1953,7 +1954,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     output_path = args.output or "workload-gpu-report.json"
     with open(output_path, "w", encoding="utf-8") as fh:
-        json.dump(report, fh, indent=2)
+        json.dump(report, fh, indent=2, allow_nan=False)
         fh.write("\n")
     print(f"\nWrote JSON report to {output_path}")
 

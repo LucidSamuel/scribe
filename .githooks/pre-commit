@@ -23,7 +23,7 @@ if printf '%s\n' "$STAGED_FILES" | grep -E '(^|/)\.env($|\.)|(^|/)\.envrc|\.pem$
     exit 1
 fi
 
-SECRET_HITS=$(git diff --cached --diff-filter=ACMR -- . ':!.githooks/pre-commit' ':!.claude/skills/pre-push/gate.sh' \
+SECRET_HITS=$(git diff --cached --diff-filter=ACMR -- . ':!.githooks/pre-commit' \
     | grep -E '^\+[^+]' \
     | grep -nE '(/Users/[a-zA-Z0-9._-]+|sk-ant-[A-Za-z0-9_-]{10,}|sk-proj-[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|BEGIN [A-Z ]*PRIVATE KEY)' || true)
 if [ -n "$SECRET_HITS" ]; then

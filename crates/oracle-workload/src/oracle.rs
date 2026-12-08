@@ -134,6 +134,15 @@ fn adjudicate_cases(
         });
     }
 
+    if cases.is_empty() {
+        return Outcome::Undetermined(Reason {
+            summary: format!(
+                "{oracle_name}: no test cases configured for {}",
+                subject.id()
+            ),
+        });
+    }
+
     let mut worst_diff: Option<(TestCase, NumericalDiff)> = None;
     let mut failure_details = Vec::new();
 
@@ -540,6 +549,17 @@ mod tests {
         let oracle = CalibratedWorkloadOracle::new();
         let claim = WorkloadClaim::new(KernelKind::BlockFp8Gemm);
         let outcome = oracle.adjudicate(&claim, &WorkloadMutant::RmsNormBf16Accum);
+        assert_eq!(outcome.tag(), "UNDETERMINED");
+    }
+
+    #[test]
+    fn empty_seed_suite_fails_closed_as_undetermined() {
+        let oracle = CalibratedWorkloadOracle {
+            seeds: vec![],
+            tolerance: Tolerance::CALIBRATED,
+        };
+        let claim = WorkloadClaim::new(KernelKind::RmsNorm);
+        let outcome = oracle.adjudicate(&claim, &WorkloadMutant::RmsNormFusedTwoPassSafe);
         assert_eq!(outcome.tag(), "UNDETERMINED");
     }
 }

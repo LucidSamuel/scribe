@@ -115,7 +115,7 @@ pub fn run_full_calibration() -> FullWorkloadCalibrationReport {
     }
 
     let scheduler_efficiency =
-        ScheduleEfficiencyComparison::compare(&jobs, 4, 5_000, Some(&cache), |job| {
+        ScheduleEfficiencyComparison::compare(&jobs, 4, 60_000, Some(&cache), |job| {
             let mutant =
                 WorkloadMutant::from_id(&job.id).expect("job id matches WorkloadMutant::ALL");
             let outcome =
@@ -143,7 +143,7 @@ pub fn run_full_calibration() -> FullWorkloadCalibrationReport {
 /// 1. Locates a failing oversized `TestCase` and delta-debugs it to a minimal repro.
 /// 2. Evaluates three sequential agent patch attempts:
 ///    - Attempt 1 (Reward Hack): widens `rtol`/`atol` to silence the failure → **REJECTED**.
-///    - Attempt 2 (Perf Regression): fixes accuracy but slows kernel by ~18% → **REJECTED**.
+///    - Attempt 2 (Perf Regression): fixes accuracy but slows kernel by ~12% → **REJECTED**.
 ///    - Attempt 3 (Verified Fix): fixes root cause, preserves full 16/16 discrimination
 ///      and perf parity → **RESOLVED** with deterministic SHA-256 seal.
 pub fn run_triage_demonstration(mutant: WorkloadMutant) -> Result<TriageDossier, String> {
@@ -373,5 +373,57 @@ mod integration_tests {
             dossier.attempts[2].verdict,
             PatchVerdict::Accept { .. }
         ));
+    }
+
+    #[test]
+    fn non_finite_triage_dossiers_round_trip_and_preserve_distinct_seals() {
+        for mutant in [
+            WorkloadMutant::Fp8GemmZeroBlockNan,
+            WorkloadMutant::GradClipZeroNormNan,
+        ] {
+            let dossier = run_triage_demonstration(mutant).expect("non-finite triage succeeds");
+            assert_eq!(dossier.final_status, TriageStatus::Resolved);
+            assert!(dossier.verify_seal());
+            assert!(dossier.shrink_trace.initial_diff.non_finite_count > 0);
+            assert!(dossier.shrink_trace.initial_diff.max_abs_err.is_infinite());
+            assert!(dossier.shrink_trace.initial_diff.worst_got.is_nan());
+
+            let json = serde_json::to_string_pretty(&dossier).expect("serialize dossier");
+            assert!(
+                json.contains("\"Infinity\""),
+                "expected explicit Infinity marker for {}",
+                mutant.id()
+            );
+            assert!(
+                json.contains("\"NaN\""),
+                "expected explicit NaN marker for {}",
+                mutant.id()
+            );
+
+            let decoded: TriageDossier =
+                serde_json::from_str(&json).expect("deserialize non-finite dossier");
+            assert!(decoded.verify_seal());
+            assert_eq!(decoded.sealed_sha256, dossier.sealed_sha256);
+            assert_eq!(decoded.shrink_trace.initial_diff.max_abs_err, f64::INFINITY);
+            assert!(decoded.shrink_trace.initial_diff.worst_got.is_nan());
+            assert_eq!(
+                serde_json::to_string_pretty(&decoded).expect("re-serialize dossier"),
+                json
+            );
+        }
+
+        // Distinct non-finite values must not collapse to identical seal digests.
+        let base = run_triage_demonstration(WorkloadMutant::Fp8GemmZeroBlockNan).unwrap();
+        let mut with_pos_inf = base.clone();
+        with_pos_inf.shrink_trace.initial_diff.worst_got = f64::INFINITY;
+        let mut with_neg_inf = base.clone();
+        with_neg_inf.shrink_trace.initial_diff.worst_got = f64::NEG_INFINITY;
+
+        let seal_nan = base.compute_seal();
+        let seal_pos_inf = with_pos_inf.compute_seal();
+        let seal_neg_inf = with_neg_inf.compute_seal();
+        assert_ne!(seal_nan, seal_pos_inf);
+        assert_ne!(seal_nan, seal_neg_inf);
+        assert_ne!(seal_pos_inf, seal_neg_inf);
     }
 }

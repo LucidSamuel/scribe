@@ -29,7 +29,9 @@ pub struct ShrinkStep {
     pub from_value: usize,
     pub to_value: usize,
     pub eval_index: usize,
+    #[serde(with = "crate::types::serde_f64")]
     pub max_abs_err: f64,
+    #[serde(with = "crate::types::serde_f64")]
     pub max_rel_err: f64,
 }
 
