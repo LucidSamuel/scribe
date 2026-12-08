@@ -212,6 +212,23 @@ cargo run -p scribe-cli -- foundry calibrate \
 See [Foundry calibration](docs/foundry-calibration.md) for classification rules
 and the bundled ERC-4626 escape-alarm example.
 
+### `scribe workload`
+
+Calibrate ML training kernel validation (`RMSNorm`, tiled online softmax /
+FlashAttention, block-scaled FP8 GEMM, distributed grad-clip) against 20
+planted numerical/compiler defects and safe controls, benchmark tiered
+fingerprint scheduling & non-parametric statistical performance checks, and run
+the delta-debugging + anti-reward-hacking triage loop:
+
+```sh
+cargo run -p scribe-cli -- workload calibrate --output /tmp/scribe-workload-cal
+cargo run -p scribe-cli -- workload triage --mutant flash-attn-missing-tail-mask --output /tmp/scribe-workload-triage
+```
+
+See [ML workload validation](docs/workload-validation.md) and
+[examples/ml-workloads](examples/ml-workloads/README.md) (including the
+PyTorch/Triton H100/A100 harness).
+
 ### Running the loop directly
 
 This manual workflow writes local files and invokes your configured model

@@ -952,6 +952,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oracle-workload"
+version = "0.1.0"
+dependencies = [
+ "scribe-core",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "outref"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1292,6 +1302,7 @@ dependencies = [
  "lean-emit",
  "oracle-foundry",
  "oracle-lean",
+ "oracle-workload",
  "proof-pilot",
  "scribe-claim",
  "scribe-core",

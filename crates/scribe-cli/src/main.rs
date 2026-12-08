@@ -10,6 +10,7 @@ mod corpus_ops;
 mod foundry;
 mod orchestrate;
 mod verdict;
+mod workload;
 
 /// scribe — formal verification of ZK circuit gadgets using Lean 4.
 ///
@@ -29,6 +30,8 @@ enum Commands {
     Butterfly(butterfly::ButterflyArgs),
     /// Calibrate a Foundry Solidity test suite against semantic mutants.
     Foundry(foundry::FoundryArgs),
+    /// Calibrate ML training kernel oracles, tiered scheduling, perf stats, and triage.
+    Workload(workload::WorkloadArgs),
     /// Run the range-check demonstration pipeline (no Lean or API key required
     /// by default).
     ///
@@ -408,6 +411,7 @@ fn main() {
         Commands::Claim(args) => claim::run(args),
         Commands::Butterfly(args) => std::process::exit(butterfly::run(args)),
         Commands::Foundry(args) => std::process::exit(foundry::run(args)),
+        Commands::Workload(args) => std::process::exit(workload::run(args)),
         Commands::Demo(args) => {
             orchestrate::run_demo(args);
         }

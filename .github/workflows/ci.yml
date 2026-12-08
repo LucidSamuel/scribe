@@ -49,6 +49,10 @@ jobs:
           python-version: '3.12'
       - name: Pilot scheduling, budgets and acceptance regressions
         run: python3 -m unittest discover -s scripts/tests -v
+      - name: ML workload validation calibration and triage regressions
+        run: |
+          cargo build --locked -p scribe-cli
+          python3 scripts/test-workload-validation.py
 
   lean:
     name: Lean proofs and artifact bindings

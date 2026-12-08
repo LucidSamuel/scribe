@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1.7
-# Scribe — LLM proof-completion loop for ZK gadgets, Lean kernel as oracle.
+# Scribe — calibrated assurance, specification auditing, kernel-replayed claim
+# receipts, and workload validation backed by Lean 4.
 #
 # Multi-stage build overview:
 #   rust-builder  → compiles all workspace crates; extracts release binaries
@@ -101,7 +102,7 @@ FROM ubuntu:${UBUNTU_VERSION} AS runtime
 
 LABEL org.opencontainers.image.source="https://github.com/lucidsamuel/scribe" \
       org.opencontainers.image.title="scribe" \
-      org.opencontainers.image.description="LLM proof-completion loop for ZK gadgets, Lean kernel as oracle" \
+      org.opencontainers.image.description="Calibrated assurance, specification auditing, kernel-replayed claim receipts, and workload validation backed by Lean 4" \
       org.opencontainers.image.licenses="MIT"
 
 ENV DEBIAN_FRONTEND=noninteractive

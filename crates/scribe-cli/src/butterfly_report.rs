@@ -661,6 +661,158 @@ pub(crate) fn render_foundry(report: &oracle_foundry::FoundryCalibrationReport) 
     out
 }
 
+/// Render a self-contained static HTML report for `scribe workload calibrate`.
+pub(crate) fn render_workload_calibration(
+    report: &oracle_workload::FullWorkloadCalibrationReport,
+) -> String {
+    let naive = &report.numerical.naive_discrimination;
+    let cal = &report.numerical.calibrated_discrimination;
+    let sched = &report.scheduler_efficiency;
+    let perf = &report.perf_discrimination;
+    let mut out = format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\"><title>Scribe / ML Workload Validation</title><style>{REPORT_CSS}</style></head><body><main><p class=\"eyebrow\">Scribe / ML Workload Validation</p><h1>Your <code>allclose</code> passed.<br>Your training run still diverged.</h1><p class=\"intro\">Side-by-side calibration of a standard <code>randn</code> + <code>allclose(1e-2)</code> ML CI oracle against Scribe's 7-regime adversarial numerical oracle across RMSNorm, Tiled Online Softmax/FlashAttention, Block-Scaled FP8 GEMM, and Distributed Grad-Clip — plus tiered scheduler efficiency and statistical performance-regression calibration.</p>"
+    );
+    if !naive.escaped.is_empty() {
+        write!(
+            out,
+            "<p class=\"alarm\">NAIVE CI ESCAPE ALARM: {}/{} harmful ML kernel defects silently passed <code>randn</code> + <code>allclose</code> green. Scribe's calibrated oracle caught {}/{} with {} false positives.</p>",
+            naive.escaped.len(),
+            naive.negatives_total,
+            cal.negatives_caught,
+            cal.negatives_total,
+            cal.positives_total - cal.positives_accepted
+        )
+        .unwrap();
+    }
+    write!(
+        out,
+        "<p class=\"summary\"><strong>Numerical:</strong> Calibrated {}/{} caught, {}/{} safe accepted (vs. Naive {}/{} caught, {} escapes)<br><strong>Scheduler:</strong> {} ms saved ({:.1}% compute reduction, {:.2}x signal/compute-sec gain)<br><strong>Statistical Perf Oracle:</strong> {}/{} regressions caught, {}/{} safe accepted, noisy-jitter control = <code>{}</code></p>",
+        cal.negatives_caught,
+        cal.negatives_total,
+        cal.positives_accepted,
+        cal.positives_total,
+        naive.negatives_caught,
+        naive.negatives_total,
+        naive.escaped.len(),
+        sched.compute_saved_ms,
+        sched.compute_saved_pct,
+        sched.signal_efficiency_gain,
+        perf.negatives_caught,
+        perf.negatives_total,
+        perf.positives_accepted,
+        perf.positives_total,
+        escape(report.perf_noisy_jitter_outcome.tag())
+    )
+    .unwrap();
+    out.push_str("<section class=\"case\"><h2>20-Mutant Numerical Calibration Matrix</h2><div class=\"table-wrap\"><table><thead><tr><th>Mutant</th><th>Kernel</th><th>Class</th><th>Naive (randn)</th><th>Calibrated</th><th>Trigger Regime</th><th>Worst Error / Non-Finite</th></tr></thead><tbody>");
+    for entry in &report.numerical.entries {
+        let row_class = if entry.escaped_naive {
+            " class=\"divergence\""
+        } else {
+            ""
+        };
+        let naive_badge = if entry.escaped_naive {
+            "<span class=\"badge refuted\">ESCAPED</span>"
+        } else if !entry.expected_harmful {
+            "<span class=\"badge safe\">SAFE ACCEPT</span>"
+        } else {
+            "<span class=\"badge safe\">CAUGHT</span>"
+        };
+        let cal_badge = if !entry.expected_harmful && entry.calibrated_outcome == "ACCEPT" {
+            "<span class=\"badge safe\">SAFE ACCEPT</span>"
+        } else if entry.expected_harmful && entry.calibrated_outcome == "REJECT" {
+            "<span class=\"badge safe\">CAUGHT</span>"
+        } else {
+            "<span class=\"badge refuted\">ALARM</span>"
+        };
+        let regime = entry
+            .calibrated_trigger_regime
+            .map(|r| r.as_str())
+            .unwrap_or("—");
+        write!(
+            out,
+            "<tr{row_class}><td><code>{}</code></td><td>{}</td><td>{}</td><td>{naive_badge}</td><td>{cal_badge}</td><td><code>{}</code></td><td>abs {:.2e} · rel {:.2e} · NaN/Inf {}</td></tr>",
+            escape(&entry.mutant_id),
+            escape(entry.kernel.as_str()),
+            escape(entry.bug_class.as_str()),
+            escape(regime),
+            entry.calibrated_worst_diff.max_abs_err,
+            entry.calibrated_worst_diff.max_rel_err,
+            entry.calibrated_worst_diff.non_finite_count
+        )
+        .unwrap();
+    }
+    out.push_str("</tbody></table></div></section></main></body></html>");
+    out
+}
+
+/// Render a self-contained static HTML Triage Dossier for `scribe workload triage`.
+pub(crate) fn render_workload_triage(dossier: &oracle_workload::triage::TriageDossier) -> String {
+    use oracle_workload::triage::{PatchVerdict, TriageStatus};
+    let (status_class, status_label) = match dossier.final_status {
+        TriageStatus::Resolved => ("safe", "RESOLVED (VERIFIED FIX)"),
+        TriageStatus::Escalated => ("unknown", "ESCALATED"),
+    };
+    let mut out = format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\"><title>Scribe / Workload Triage Dossier</title><style>{REPORT_CSS}</style></head><body><main><p class=\"eyebrow\">Scribe / Agentic Workload Triage</p><h1>{}</h1><p><span class=\"badge {status_class}\">{status_label}</span></p><p class=\"metrics\">Kernel: <code>{}</code> · Seal SHA-256: <code>{}</code></p>",
+        escape(&dossier.incident_id),
+        escape(dossier.kernel.as_str()),
+        escape(&dossier.sealed_sha256)
+    );
+    write!(
+        out,
+        "<section class=\"case\"><h2>Delta-Debugging Minimal Reproducer</h2><div class=\"rules\"><div><h3>Initial failing workload</h3><p>batch={}, seq_len={}, hidden_dim={}, block_size={}, ranks={} (<code>{}</code>)</p></div><div><h3>Minimized witness ({} evals · {:.1}x smaller)</h3><p>batch={}, seq_len={}, hidden_dim={}, block_size={}, ranks={} (<code>{}</code>)</p></div></div></section>",
+        dossier.initial_case.shape.batch,
+        dossier.initial_case.shape.seq_len,
+        dossier.initial_case.shape.hidden_dim,
+        dossier.initial_case.shape.block_size,
+        dossier.initial_case.shape.ranks,
+        escape(dossier.initial_case.regime.as_str()),
+        dossier.shrink_trace.evaluations_spent,
+        dossier.shrink_trace.volume_reduction_ratio(),
+        dossier.minimal_repro.shape.batch,
+        dossier.minimal_repro.shape.seq_len,
+        dossier.minimal_repro.shape.hidden_dim,
+        dossier.minimal_repro.shape.block_size,
+        dossier.minimal_repro.shape.ranks,
+        escape(dossier.minimal_repro.regime.as_str()),
+    )
+    .unwrap();
+    for eval in &dossier.attempts {
+        let (class, badge, detail) = match &eval.verdict {
+            PatchVerdict::Accept { summary } => {
+                ("safe", "ACCEPTED FIX".to_string(), summary.clone())
+            }
+            PatchVerdict::Reject {
+                reason,
+                alarm,
+                details,
+            } => (
+                "refuted",
+                format!("REJECTED ({alarm})"),
+                format!("{reason:?}: {}", details.join("; ")),
+            ),
+            PatchVerdict::Escalate { reason, details } => (
+                "unknown",
+                "ESCALATED".to_string(),
+                format!("{reason}: {}", details.join("; ")),
+            ),
+        };
+        write!(
+            out,
+            "<section class=\"case\"><header><h2>{}</h2><span class=\"badge {class}\">{}</span></header><p><strong>Hypothesis:</strong> {}</p><p><strong>Patch diff:</strong> <code>{}</code></p><p><strong>Gate verdict:</strong> {}</p></section>",
+            escape(&eval.attempt.patch_id),
+            escape(&badge),
+            escape(&eval.attempt.hypothesis),
+            escape(&eval.attempt.diff_summary),
+            escape(&detail)
+        )
+        .unwrap();
+    }
+    out.push_str("</main></body></html>");
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
