@@ -100,6 +100,12 @@ parameters are explicit scenario assumptions. Matching hashes establish byte
 identity relative to a trusted manifest. They cannot authenticate the original
 machine or the party that produced those bytes.
 
+## 4. Replay the new synthetic candidate experiment
+
+The [M4 guide](reservation-traces.md) explains how to check final vectors,
+bind accepted deliveries to those vectors and replay actual receiver events
+through the Lean model. This separate package keeps the R4 results intact.
+
 ## Data contract
 
 The directory contains `evidence.json` with `schema_version: 1`, a nonempty

@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scribe reservation trace v1 for one receiver and epoch",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["resource", "history", "epoch", "steps"],
+  "properties": {
+    "resource": {"type": "string", "pattern": "\\S"},
+    "history": {"$ref": "#/$defs/id"},
+    "epoch": {"$ref": "#/$defs/id"},
+    "steps": {"type": "array", "minItems": 1, "maxItems": 4096, "items": {"$ref": "#/$defs/step"}}
+  },
+  "$defs": {
+    "id": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+    "owner": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+    "payload": {"type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$"},
+    "delta": {"type": "array", "maxItems": 1, "items": {"$ref": "#/$defs/payload"}},
+    "slot": {
+      "type": "object", "additionalProperties": false, "required": ["kind"],
+      "properties": {
+        "kind": {"enum": ["fresh", "reserved", "spent", "retired"]},
+        "owner": {"$ref": "#/$defs/owner"}
+      },
+      "if": {"properties": {"kind": {"const": "reserved"}}},
+      "then": {"required": ["owner"]},
+      "else": {"not": {"required": ["owner"]}}
+    },
+    "action": {
+      "type": "object", "additionalProperties": false, "required": ["kind"],
+      "properties": {
+        "kind": {"enum": ["reserve", "deliver", "restart", "retire"]},
+        "owner": {"$ref": "#/$defs/owner"},
+        "payload": {"$ref": "#/$defs/payload"}
+      },
+      "oneOf": [
+        {"properties": {"kind": {"const": "reserve"}}, "required": ["owner"], "maxProperties": 2},
+        {"properties": {"kind": {"const": "deliver"}}, "required": ["owner", "payload"]},
+        {"properties": {"kind": {"enum": ["restart", "retire"]}}, "maxProperties": 1}
+      ]
+    },
+    "step": {
+      "type": "object", "additionalProperties": false,
+      "required": ["seq", "action", "before", "after", "observed", "accepted"],
+      "properties": {
+        "seq": {"type": "integer", "minimum": 0, "maximum": 4095},
+        "action": {"$ref": "#/$defs/action"},
+        "before": {"$ref": "#/$defs/slot"},
+        "after": {"$ref": "#/$defs/slot"},
+        "observed": {"$ref": "#/$defs/delta"},
+        "accepted": {"$ref": "#/$defs/delta"}
+      }
+    }
+  }
+}

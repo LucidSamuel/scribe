@@ -6,12 +6,12 @@ Keep a failure, an unanswered question and a checked theorem visible together.
 
 ## Current status
 
-The local build includes M0 through M3.1. The [reproduction guide](docs/evidence.md)
+The local build includes M0 through M4. The [reproduction guide](docs/evidence.md)
 walks through a passing calculation, four range-check proofs and a report
 that rejects a 100 ms latency target. The original R4 archive supports a
 comparison of recorded peaks. Independent comparison of the final outputs
-still requires the candidate vectors. The next release check is a second
-engineer's independent replay of the report.
+would require its missing candidate vectors. M4 captures a new run
+separately. The next release check is a second engineer's independent replay of the report.
 
 ## M0 · Consolidation
 
@@ -64,6 +64,15 @@ regressions without Git metadata and smoke-test the release binary.
 
 R4 supplies one peak per epoch. Capturing complete candidate vectors for the
 next experiment remains separate work. See the [data contract](docs/evidence.md).
+
+## M4 · Recorded execution correspondence
+
+[Replay complete candidates and SQLite traces](docs/reservation-traces.md).
+The new seeded run checks 33,792 words over 128 epochs against an independent
+clear computation. Each recorded delivery is checked against the baseline
+Lean step function. The receiver covers final output delivery only.
+Future work should instrument an actual worker boundary and test recovery
+under process loss and concurrent access.
 
 ## Research after this release
 

@@ -20,7 +20,7 @@ def _dot_rows(weights: list[int], vector: list[int]) -> list[int]:
     ]
 
 
-def _evaluate() -> tuple[list[int], list[dict]]:
+def clear_histories() -> tuple[list[int], list[dict]]:
     # The fixture draws a 32 x 8 projection and an 8 x 16 output matrix
     # per layer, both in row-major order. All histories share the weights.
     draw = Random(3721)
@@ -76,12 +76,12 @@ def _evaluate() -> tuple[list[int], list[dict]]:
 
 def peaks() -> list[int]:
     """Return one absolute pre-floor maximum per history, in history order."""
-    return _evaluate()[0]
+    return clear_histories()[0]
 
 
 def verify_reference(rows: object) -> list[int]:
     """Compare decoded reference data, including all 16,896 integer outputs."""
-    maxima, expected = _evaluate()
+    maxima, expected = clear_histories()
     if not isinstance(rows, list) or len(rows) != len(expected):
         raise ValueError("expected 64 reference histories")
     for i, (actual, wanted) in enumerate(zip(rows, expected, strict=True)):

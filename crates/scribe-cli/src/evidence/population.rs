@@ -24,9 +24,10 @@ enum Encoding {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Observation {
-    history: u64,
-    epoch: u64,
-    output: Vec<String>,
+    pub history: u64,
+    pub epoch: u64,
+    pub output: Vec<String>,
+    pub trace: Option<super::reservation::Trace>,
     reference: Vec<String>,
     pub oracle_match: Option<bool>,
     pub host_ns: Option<u64>,

@@ -59,3 +59,9 @@ implementation, concurrency, sender behavior, physical isolation and network
 timing. It neither proves confidentiality nor demonstrates disclosure of a
 prompt. These traces illustrate the observation and acceptance distinction
 from E02-R3. They are mathematical examples with no production trace inputs.
+
+## Recorded executions
+
+The [M4 experiment](reservation-traces.md) compares a SQLite receiver with
+this exact step function on finite executions. It runs the model on the
+recorded actions and checks both observation and acceptance deltas.

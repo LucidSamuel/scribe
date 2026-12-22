@@ -1,6 +1,7 @@
 //! Evidence packages contain data only. Only an explicit CLI argument may
 //! select a trusted Lean project. An experiment cannot launch a verifier.
 mod population;
+mod reservation;
 use crate::verdict::report_check;
 use clap::{Args, Subcommand, ValueEnum};
 use population::{Bound, Observation, Population};
@@ -60,6 +61,7 @@ struct Manifest {
     input: Artifact,
     checks: Vec<Check>,
     population: Option<Population>,
+    reservation: Option<reservation::Contract>,
     assumptions: Vec<String>,
     limitations: Vec<String>,
     /// Identifies a required companion, never a path or a command.
@@ -232,6 +234,9 @@ impl Manifest {
             {
                 return Err("expected a lowercase SHA-256 digest".into());
             }
+        }
+        if let Some(contract) = &self.reservation {
+            contract.validate(self)?;
         }
         if let Some(population) = &self.population {
             population.validate()?;
@@ -497,6 +502,9 @@ fn verify(args: &Verify) -> Result<(Value, i32), String> {
                 return Err("population cannot mix observations with parallel vectors, flags or host timings".into());
             }
             let rows = measurements.observations.as_deref().unwrap_or_default();
+            if m.reservation.is_none() && rows.iter().any(|r| r.trace.is_some()) {
+                return Err("trace requires a reservation contract".into());
+            }
             measurements.bound = Some(population.bind(rows));
             if matches!(measurements.bound, Some(Ok(_))) {
                 // A missing value invalidates its whole population. Never filter it out.
@@ -507,8 +515,27 @@ fn verify(args: &Verify) -> Result<(Value, i32), String> {
             return Err("observations require a manifest population".into());
         }
     }
-    let formal = if let Some(path) = &args.claim {
-        let lake = crate::orchestrate::resolve_lake_path(args.lake_dir.clone());
+    let lake = args
+        .claim
+        .as_ref()
+        .map(|_| crate::orchestrate::resolve_lake_path(args.lake_dir.clone()));
+    let formal = if let (Some(path), Some(lake)) = (&args.claim, &lake) {
+        // The adapter imports the exact module declared in the pinned package.
+        if m.reservation.is_some() {
+            let model_root = args.root.as_deref().unwrap_or(Path::new(".")).join("lean");
+            let project = lake.canonicalize().map_err(|e| e.to_string())?;
+            if project != model_root.canonicalize().map_err(|e| e.to_string())?
+                || lake
+                    .join(args.lean_src_dir.as_deref().unwrap_or(Path::new(".")))
+                    .canonicalize()
+                    .map_err(|e| e.to_string())?
+                    != project
+            {
+                return Err(
+                    "reservation replay requires the pinned project's lean/ module root".into(),
+                );
+            }
+        }
         let companion = m
             .claim_id
             .as_deref()
@@ -517,7 +544,7 @@ fn verify(args: &Verify) -> Result<(Value, i32), String> {
         let pair = crate::claim::coverage(
             path,
             args.root.as_deref().unwrap_or(Path::new(".")),
-            &lake,
+            lake,
             args.lean_src_dir.as_deref(),
             args.receipt_out.as_deref(),
             companion,
@@ -541,16 +568,26 @@ fn verify(args: &Verify) -> Result<(Value, i32), String> {
             )
         })
         .unzip();
+    let correspondence = m
+        .reservation
+        .as_ref()
+        .map(|contract| contract.verify(data.as_ref(), lake.as_deref()))
+        .transpose()?;
     let missing_claim = m.claim_id.is_some() && formal.is_none();
     let code = codes
         .into_iter()
         .fold(exit_code(&integrity), i32::max)
-        .max(i32::from(missing_claim));
+        .max(i32::from(missing_claim))
+        .max(correspondence.as_ref().map_or(0, |(_, code)| *code));
     let integrity = report_check("sha256", integrity);
     let mut gaps = vec![
         json!({"scope":"input provenance","coverage":"unverified","reason":"A matching digest identifies bytes. The recording process and source label remain unverified."}),
         json!({"scope":"execution","coverage":"unverified","reason":"No hardware attestation, production performance or end-to-end privacy check."}),
     ];
+    if correspondence.is_some() {
+        gaps.push(json!({"scope":"trace provenance and generalization","coverage":"unverified",
+            "reason":"The check covers supplied serialized events only. It cannot authenticate the recorder, establish complete logging, or prove behavior on other executions."}));
+    }
     if missing_claim {
         gaps.push(json!({"scope":"companion proof","coverage":"unverified","reason":"Supply --claim with trusted inputs to replay this package."}));
     }
@@ -573,6 +610,9 @@ fn verify(args: &Verify) -> Result<(Value, i32), String> {
         "formal": formal.map(|pair|pair.1),
         "gaps": gaps,
     });
+    if let Some((check, _)) = correspondence {
+        report["correspondence"] = check;
+    }
     if let Some(population) = m.population {
         report["population"] = json!(population);
         report["observation_count"] = json!(data
@@ -612,6 +652,18 @@ fn print_report(r: &Value) {
         );
         if c["outcome"] != "accept" {
             println!("               {}", label(&c["reason"]))
+        }
+    }
+    if let Some(c) = r.get("correspondence") {
+        println!(
+            "Reservation correspondence {}  {} local steps, {} Lean steps",
+            label(&c["outcome"]).to_ascii_uppercase(),
+            c["steps_checked"],
+            c["lean_steps"]
+        );
+        println!("  {}", label(&c["reason"]));
+        if !c["first_divergence"].is_null() {
+            println!("  First divergence {}", c["first_divergence"]);
         }
     }
     for key in ["assumptions", "limitations"] {

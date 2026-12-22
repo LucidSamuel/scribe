@@ -69,6 +69,13 @@ Use only a trusted claim package, artifact root and Lake project. Lake may
 write build artifacts. A receipt saved with `--receipt-out` can include local
 paths and build logs. Keep it private.
 
+The [reservation experiment](docs/reservation-traces.md) separates
+verification of a data package from candidate capture. Capture explicitly
+executes four Python modules from the one pinned public simulation archive.
+Use a trusted copy. Isolated Python imports do not sandbox code. Only
+synthetic public vectors belong in this fixture. Treat recorder identity,
+logging completeness and the runtime environment as separate assumptions.
+
 `scribe cargo calibrate` and `scribe foundry calibrate` execute Cargo and Forge
 on the host. Run them only with trusted projects and manifests. Staging excludes
 environment, key, and credential files, and both runners clear the inherited
