@@ -53,6 +53,10 @@ jobs:
         run: |
           cargo build --locked -p scribe-cli
           python3 scripts/test-workload-validation.py
+      - name: Smoke test the release binary
+        run: |
+          cargo build --locked --release -p scribe-cli
+          target/release/scribe evidence verify examples/evidence/latency
 
   lean:
     name: Lean proofs and artifact bindings
@@ -72,9 +76,20 @@ jobs:
       - name: Build claim verifier and run kernel rejection tests
         run: |
           cargo build --locked -p scribe-cli
-          python3 scripts/test-claim-verification.py
           python3 scripts/test-coverage.py
           python3 scripts/test-mixed-ledger.py
+      - name: Replay claim regressions from a Git-free source ZIP
+        run: |
+          snapshot=$(mktemp -d)
+          git archive --format=zip -o "$snapshot/source.zip" HEAD
+          unzip -q "$snapshot/source.zip" -d "$snapshot/tree"
+          mkdir -p "$snapshot/tree/target/debug" "$snapshot/tree/lean/.lake"
+          cp target/debug/scribe "$snapshot/tree/target/debug/"
+          cp -a lean/.lake/packages "$snapshot/tree/lean/.lake/"
+          cd "$snapshot/tree"
+          test ! -e .git
+          (cd lean && lake build)
+          python3 scripts/test-claim-verification.py
       - name: Replay reservation and independently check the R4 measurement record
         run: python3 scripts/test-evidence.py --with-lean
       - name: Seal and verify the example claim packages

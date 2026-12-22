@@ -1,7 +1,9 @@
 //! Evidence packages contain data only. Only an explicit CLI argument may
 //! select a trusted Lean project. An experiment cannot launch a verifier.
+mod population;
 use crate::verdict::report_check;
 use clap::{Args, Subcommand, ValueEnum};
+use population::{Bound, Observation, Population};
 use scribe_claim::{Artifact, ClaimPackage};
 use scribe_core::{Diagnostics, Evidence, Outcome, Reason};
 use serde::{Deserialize, Serialize};
@@ -39,6 +41,9 @@ struct Verify {
     lake_dir: Option<PathBuf>,
     #[arg(long, requires = "claim")]
     lean_src_dir: Option<PathBuf>,
+    /// Save this replay's private receipt to a new file, even on a failed data target.
+    #[arg(long, requires = "claim")]
+    receipt_out: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -54,6 +59,7 @@ struct Manifest {
     experiment: String,
     input: Artifact,
     checks: Vec<Check>,
+    population: Option<Population>,
     assumptions: Vec<String>,
     limitations: Vec<String>,
     /// Identifies a required companion, never a path or a command.
@@ -69,6 +75,8 @@ struct Check {
     unit: String,
     expected: Option<u64>,
     ledger_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_samples: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -91,6 +99,15 @@ struct Measurements {
     loopback_ns: Option<Vec<u64>>,
     projection: Option<Projection>,
     comparison: Option<Comparison>,
+    observations: Option<Vec<Observation>>,
+    #[serde(skip)]
+    bound: Option<Result<Bound, Outcome>>,
+    // Per-input laziness preserves the original measurements and avoids
+    // repeated selection for multiple checks with different targets.
+    #[serde(skip)]
+    host_median: std::cell::OnceCell<Result<u64, Outcome>>,
+    #[serde(skip)]
+    loopback_median: std::cell::OnceCell<Result<u64, Outcome>>,
 }
 
 #[derive(Deserialize)]
@@ -216,8 +233,33 @@ impl Manifest {
                 return Err("expected a lowercase SHA-256 digest".into());
             }
         }
+        if let Some(population) = &self.population {
+            population.validate()?;
+            if !self.checks.iter().any(|c| c.operation == "word_mismatches") {
+                return Err("population requires a word_mismatches check".into());
+            }
+        }
         let mut ids = BTreeSet::new();
         for c in &self.checks {
+            if c.expected_samples.is_some()
+                && (c.expected_samples == Some(0)
+                    || !matches!(
+                        c.operation.as_str(),
+                        "host_p50"
+                            | "loopback_p50"
+                            | "word_mismatches"
+                            | "reported_matches"
+                            | "all_reported_matches"
+                            | "frame_count"
+                            | "directional_bytes"
+                            | "projected_latency"
+                            | "projected_latency_at_most"
+                    ))
+            {
+                return Err(
+                    "expected_samples requires a positive count and a sampled operation".into(),
+                );
+            }
             if c.id.trim().is_empty()
                 || !ids.insert(&c.id)
                 || c.operation.trim().is_empty()
@@ -266,7 +308,7 @@ impl Check {
             "frame_count" => ("trace_accounting", "frames"),
             "word_mismatches" => ("finite_test", "words"),
             "directional_bytes" => ("trace_accounting", "bytes"),
-            "reported_matches" => ("trace_accounting", "epochs"),
+            "reported_matches" | "all_reported_matches" => ("trace_accounting", "epochs"),
             "host_p50" | "loopback_p50" => (
                 if matches!(data.map(|d| &d.source), Some(Source::Synthetic)) {
                     "simulation"
@@ -287,15 +329,22 @@ impl Check {
             (Ok(expected), Some(m)) => match self.calculate(m) {
                 Ok(n) => {
                     actual = Some(n);
-                    let met = if self.operation == "projected_latency_at_most" {
-                        n <= *expected
+                    let samples = self.samples(m);
+                    if self.expected_samples.is_some() && samples != self.expected_samples {
+                        reject("sample count differs from expected_samples")
+                    } else if self.operation == "all_reported_matches" && samples != Some(n) {
+                        reject("at least one reported match flag is false")
                     } else {
-                        n == *expected
-                    };
-                    if met {
-                        accept("record satisfies the stated comparison")
-                    } else {
-                        reject("record does not satisfy the stated comparison")
+                        let met = if self.operation == "projected_latency_at_most" {
+                            n <= *expected
+                        } else {
+                            n == *expected
+                        };
+                        if met {
+                            accept("record satisfies the stated comparison")
+                        } else {
+                            reject("record does not satisfy the stated comparison")
+                        }
                     }
                 }
                 Err(reason) => reason,
@@ -304,18 +353,7 @@ impl Check {
         let code = exit_code(&outcome);
         let mut row = report_check(method, outcome);
         if let Some(data) = data {
-            let count = match self.operation.as_str() {
-                "host_p50" => data.host_ns.as_ref().map(Vec::len),
-                "loopback_p50" => data.loopback_ns.as_ref().map(Vec::len),
-                "word_mismatches" => data
-                    .comparison
-                    .as_ref()
-                    .and_then(|v| v.reference.as_ref())
-                    .map(Vec::len),
-                "reported_matches" => data.oracle_match.as_ref().map(Vec::len),
-                _ => None,
-            };
-            if let Some(count) = count {
+            if let Some(count) = self.samples(data) {
                 row["sample_count"] = json!(count);
             }
         }
@@ -325,8 +363,56 @@ impl Check {
         (row, code)
     }
 
+    fn samples(&self, m: &Measurements) -> Option<u64> {
+        let count = match self.operation.as_str() {
+            "host_p50" => m.host_ns.as_ref().map(Vec::len),
+            "loopback_p50" => m.loopback_ns.as_ref().map(Vec::len),
+            "word_mismatches" => {
+                if let Some(b) = &m.bound {
+                    return b.as_ref().ok().map(|b| b.words);
+                }
+                m.comparison.as_ref()?.reference.as_ref().map(Vec::len)
+            }
+            "reported_matches" | "all_reported_matches" => m.oracle_match.as_ref().map(Vec::len),
+            "frame_count"
+            | "directional_bytes"
+            | "projected_latency"
+            | "projected_latency_at_most"
+                if self.expected_samples.is_some() =>
+            {
+                m.frame_bytes.as_ref().map(Vec::len)
+            }
+            _ => None,
+        };
+        count.map(|n| n as u64)
+    }
+
     fn calculate(&self, m: &Measurements) -> Result<u64, Outcome> {
-        let missing = || unknown("missing measurement");
+        let per_epoch = matches!(
+            self.operation.as_str(),
+            "word_mismatches" | "reported_matches" | "all_reported_matches" | "host_p50"
+        );
+        let required = self.expected_samples.is_some()
+            || self.operation == "all_reported_matches"
+            || (per_epoch && m.bound.is_some());
+        let missing = || {
+            if required {
+                reject("required samples are missing")
+            } else {
+                unknown("missing measurement")
+            }
+        };
+        if per_epoch {
+            if let Some(bound) = &m.bound {
+                let bound = bound.as_ref().map_err(Clone::clone)?;
+                if self.operation == "word_mismatches" {
+                    return Ok(bound.mismatches);
+                }
+            }
+        }
+        if required && self.samples(m).unwrap_or_default() == 0 {
+            return Err(missing());
+        }
         match self.operation.as_str() {
             "serialized_latency" => m
                 .layers
@@ -335,7 +421,7 @@ impl Check {
                 .ok_or_else(|| unknown("product exceeds u64")),
             "frame_count" => Ok(m.frame_bytes.as_ref().ok_or_else(missing)?.len() as u64),
             "directional_bytes" => total_bytes(m.frame_bytes.as_ref().ok_or_else(missing)?),
-            "reported_matches" => Ok(m
+            "reported_matches" | "all_reported_matches" => Ok(m
                 .oracle_match
                 .as_ref()
                 .filter(|v| !v.is_empty())
@@ -355,8 +441,11 @@ impl Check {
                 }
                 Ok(output.iter().zip(reference).filter(|(a, b)| a != b).count() as u64)
             }
-            "host_p50" => p50(&m.host_ns),
-            "loopback_p50" => p50(&m.loopback_ns),
+            "host_p50" => m.host_median.get_or_init(|| p50(&m.host_ns)).clone(),
+            "loopback_p50" => m
+                .loopback_median
+                .get_or_init(|| p50(&m.loopback_ns))
+                .clone(),
             "projected_latency" | "projected_latency_at_most" => projected_ns(
                 m.frame_bytes
                     .as_ref()
@@ -399,13 +488,39 @@ fn verify(args: &Verify) -> Result<(Value, i32), String> {
         Err(e) if e.kind() == io::ErrorKind::InvalidInput => reject(&e.to_string()),
         Err(e) => return Err(e.to_string()),
     };
+    if let Some(measurements) = &mut data {
+        if let Some(population) = &m.population {
+            if measurements.comparison.is_some()
+                || measurements.oracle_match.is_some()
+                || measurements.host_ns.is_some()
+            {
+                return Err("population cannot mix observations with parallel vectors, flags or host timings".into());
+            }
+            let rows = measurements.observations.as_deref().unwrap_or_default();
+            measurements.bound = Some(population.bind(rows));
+            if matches!(measurements.bound, Some(Ok(_))) {
+                // A missing value invalidates its whole population. Never filter it out.
+                measurements.oracle_match = rows.iter().map(|row| row.oracle_match).collect();
+                measurements.host_ns = rows.iter().map(|row| row.host_ns).collect();
+            }
+        } else if measurements.observations.is_some() {
+            return Err("observations require a manifest population".into());
+        }
+    }
     let formal = if let Some(path) = &args.claim {
         let lake = crate::orchestrate::resolve_lake_path(args.lake_dir.clone());
+        let companion = m
+            .claim_id
+            .as_deref()
+            .zip(m.claim_sha256.as_deref())
+            .ok_or("companion claim_id or claim_sha256 mismatch")?;
         let pair = crate::claim::coverage(
             path,
             args.root.as_deref().unwrap_or(Path::new(".")),
             &lake,
             args.lean_src_dir.as_deref(),
+            args.receipt_out.as_deref(),
+            companion,
         )?;
         if m.claim_id.as_ref() != Some(&pair.0.claim_id)
             || pair.1["subject"]["package_sha256"].as_str() != m.claim_sha256.as_deref()
@@ -439,7 +554,7 @@ fn verify(args: &Verify) -> Result<(Value, i32), String> {
     if missing_claim {
         gaps.push(json!({"scope":"companion proof","coverage":"unverified","reason":"Supply --claim with trusted inputs to replay this package."}));
     }
-    let report = json!({
+    let mut report = json!({
         "schema":"scribe-evidence-report-v1",
         "outcome": match code {0=>"accept",2=>"reject",_=>"undetermined"},
         "exit_code":code,
@@ -458,6 +573,13 @@ fn verify(args: &Verify) -> Result<(Value, i32), String> {
         "formal": formal.map(|pair|pair.1),
         "gaps": gaps,
     });
+    if let Some(population) = m.population {
+        report["population"] = json!(population);
+        report["observation_count"] = json!(data
+            .as_ref()
+            .and_then(|d| d.observations.as_ref())
+            .map(Vec::len));
+    }
     Ok((report, code))
 }
 
@@ -568,6 +690,7 @@ mod tests {
             unit: "words".into(),
             expected: Some(0),
             ledger_id: None,
+            expected_samples: None,
         };
         for (output, reference, code) in [
             (vec![5], vec![4], 2),

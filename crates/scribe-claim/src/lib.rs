@@ -77,6 +77,13 @@ pub struct SealedPackage {
     package_sha256: String,
 }
 
+impl SealedPackage {
+    /// Digest of the checked package content, independent of any replay run.
+    pub fn package_sha256(&self) -> &str {
+        &self.package_sha256
+    }
+}
+
 fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }

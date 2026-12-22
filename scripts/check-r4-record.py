@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 from zipfile import ZipFile
 
-from r4_reference import peaks, verify_reference
+from r4_reference import verify_reference
 
 ARCHIVE = "eb6ce7fc82cd52f259541b3ab69ee6def0f21b17e4a92fc95705d7432cbd83f7"
 BUNDLED = Path(__file__).resolve().parents[1] / "examples/evidence/e02-r4/measurements.json"
@@ -28,7 +28,7 @@ def project(raw):
         def load(name):
             return json.loads(archive.read("E02-R4/" + name + ".json"), parse_float=Decimal)
 
-        verify_reference(load("oracle/reference"))
+        maxima = verify_reference(load("oracle/reference"))
         rows = load("results/seeded")
         traffic = load("results/tcp")
         frames = load("results/schedules")["compact"]["full"]["frames"]
@@ -45,14 +45,19 @@ def project(raw):
     return {
         "source": "recorded_fixture",
         "frame_bytes": frames,
-        "oracle_match": [e["oracle_match"] for e in logs],
-        "host_ns": [ns(e["ms"]) for e in logs],
+        "observations": [
+            {
+                "history": row["n"],
+                "epoch": entry["epoch"],
+                "output": [format(entry["max_pre"], "032x")],
+                "reference": [format(maxima[row["n"]], "032x")],
+                "oracle_match": entry["oracle_match"],
+                "host_ns": ns(entry["ms"]),
+            }
+            for row in rows for entry in row["logs"]
+        ],
         "loopback_ns": [ns(t["compact"]) for t in traffic],
         "projection": {"fixed_ns": 50_000_000, "rtt_ns": 1_800_000, "link_gbps": 100},
-        "comparison": {
-            "output": [e["max_pre"] for e in logs],
-            "reference": [x for x in peaks() for _ in range(2)],
-        },
     }
 
 

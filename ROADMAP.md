@@ -6,7 +6,7 @@ Keep a failure, an unanswered question and a checked theorem visible together.
 
 ## Current status
 
-The local build includes M0 through M3. The [reproduction guide](docs/evidence.md)
+The local build includes M0 through M3.1. The [reproduction guide](docs/evidence.md)
 walks through a passing calculation, four range-check proofs and a report
 that rejects a 100 ms latency target. The original R4 archive supports a
 comparison of recorded peaks. Independent comparison of the final outputs
@@ -52,6 +52,18 @@ record against its reference, count frames and recalculate timings separately
 from projections. Require original raw records before attributing replay to an
 external experiment. Preserve visibility, range and deployment assumptions.
 See [evidence reproduction](docs/evidence.md) and [the model](docs/reservation.md).
+
+## M3.1 · Evidence completeness and replay
+
+Pin the required sample counts in the manifest. For vector comparisons, bind
+each pair of canonical 128-bit vectors to its history and epoch. Check exact
+dimensions and order, including omissions and extra observations. Require
+all reported flags to pass when the experiment calls for it. Export the
+private receipt from the same mixed verification run. Exercise the claim
+regressions without Git metadata and smoke-test the release binary.
+
+R4 supplies one peak per epoch. Capturing complete candidate vectors for the
+next experiment remains separate work. See the [data contract](docs/evidence.md).
 
 ## Research after this release
 

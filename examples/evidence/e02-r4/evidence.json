@@ -3,19 +3,27 @@
   "experiment": "E02-R4 seeded rounding, two-token CPU fixture and full-size schedule",
   "input": {
     "path": "measurements.json",
-    "sha256": "87f08256fa241c6aabe8e13dda9ad7e46ea7b65e4aa4db97cfc5ba12196411dd"
+    "sha256": "8f8f5f130084a226f6cab0d2e7544192db6a85449a7e9751a6a6bac357b51f9e"
   },
   "claim_id": "reservation-at-most-once",
   "claim_sha256": "f1862e3b3af9a7acf06d60078e8feede7dfeab1f57cf2c509078821e5049c0c8",
+  "population": {
+    "first_history": 0,
+    "histories": 64,
+    "first_epoch": 500000,
+    "epochs_per_history": 2,
+    "words_per_epoch": 1,
+    "encoding": "u128_hex_be"
+  },
   "checks": [
-    {"id": "pre_floor_peak_mismatches", "operation": "word_mismatches", "expected": 0, "unit": "words"},
-    {"id": "recorded_oracle_match_flags", "operation": "reported_matches", "expected": 128, "unit": "epochs"},
-    {"id": "two_token_cpu_p50", "operation": "host_p50", "expected": 39027189, "unit": "ns"},
-    {"id": "compact_loopback_p50", "operation": "loopback_p50", "expected": 23108624, "unit": "ns"},
-    {"id": "scheduled_frames", "operation": "frame_count", "expected": 112, "unit": "frames"},
-    {"id": "scheduled_bytes_per_direction", "operation": "directional_bytes", "expected": 34560512, "unit": "bytes"},
-    {"id": "full_size_projection", "operation": "projected_latency", "expected": 153564841, "unit": "ns"},
-    {"id": "projected_100ms_budget", "operation": "projected_latency_at_most", "expected": 100000000, "unit": "ns"}
+    {"id": "pre_floor_peak_mismatches", "operation": "word_mismatches", "expected_samples": 128, "expected": 0, "unit": "words"},
+    {"id": "recorded_oracle_match_flags", "operation": "all_reported_matches", "expected_samples": 128, "expected": 128, "unit": "epochs"},
+    {"id": "two_token_cpu_p50", "operation": "host_p50", "expected_samples": 128, "expected": 39027189, "unit": "ns"},
+    {"id": "compact_loopback_p50", "operation": "loopback_p50", "expected_samples": 32, "expected": 23108624, "unit": "ns"},
+    {"id": "scheduled_frames", "operation": "frame_count", "expected_samples": 112, "expected": 112, "unit": "frames"},
+    {"id": "scheduled_bytes_per_direction", "operation": "directional_bytes", "expected_samples": 112, "expected": 34560512, "unit": "bytes"},
+    {"id": "full_size_projection", "operation": "projected_latency", "expected_samples": 112, "expected": 153564841, "unit": "ns"},
+    {"id": "projected_100ms_budget", "operation": "projected_latency_at_most", "expected_samples": 112, "expected": 100000000, "unit": "ns"}
   ],
   "assumptions": [
     "The receiver serializes transitions for one durable resource in one epoch. A changed retry requires a stronger sender fault.",

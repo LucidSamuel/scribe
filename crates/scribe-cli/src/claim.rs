@@ -535,8 +535,14 @@ fn verify(
     root: &Path,
     lake: &Path,
     lean_src_dir: Option<&Path>,
+    companion: Option<(&str, &str)>,
 ) -> Result<serde_json::Value, String> {
     let sealed = package.clone().seal(root)?;
+    if let Some((id, digest)) = companion {
+        if package.claim_id != id || sealed.package_sha256() != digest {
+            return Err("companion claim_id or claim_sha256 mismatch".into());
+        }
+    }
     let lake = lake.canonicalize().map_err(|e| e.to_string())?;
     let src_root = resolve_src_root(&lake, lean_src_dir)?;
     let toolchain = fs::read_to_string(lake.join("lean-toolchain")).map_err(|e| e.to_string())?;
@@ -704,8 +710,17 @@ pub(crate) fn coverage(
     root: &Path,
     lake_dir: &Path,
     lean_src_dir: Option<&Path>,
+    receipt_out: Option<&Path>,
+    companion: (&str, &str),
 ) -> Result<(ClaimPackage, serde_json::Value), String> {
-    coverage::check(package, root, lake_dir, lean_src_dir, None)
+    coverage::check(
+        package,
+        root,
+        lake_dir,
+        lean_src_dir,
+        receipt_out,
+        Some(companion),
+    )
 }
 
 pub(crate) fn run(args: ClaimArgs) {
@@ -741,6 +756,7 @@ pub(crate) fn run(args: ClaimArgs) {
                 &inputs.root,
                 &crate::orchestrate::resolve_lake_path(inputs.lake_dir),
                 inputs.lean_src_dir.as_deref(),
+                None,
             ),
             ClaimCommand::Coverage {
                 inputs,
@@ -752,6 +768,7 @@ pub(crate) fn run(args: ClaimArgs) {
                 &crate::orchestrate::resolve_lake_path(inputs.lake_dir),
                 inputs.lean_src_dir.as_deref(),
                 receipt_out.as_deref(),
+                None,
             )
             .map(|(_, report)| report),
         }

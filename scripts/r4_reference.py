@@ -79,15 +79,16 @@ def peaks() -> list[int]:
     return _evaluate()[0]
 
 
-def verify_reference(rows: object) -> None:
+def verify_reference(rows: object) -> list[int]:
     """Compare decoded reference data, including all 16,896 integer outputs."""
-    expected = _evaluate()[1]
+    maxima, expected = _evaluate()
     if not isinstance(rows, list) or len(rows) != len(expected):
         raise ValueError("expected 64 reference histories")
     for i, (actual, wanted) in enumerate(zip(rows, expected, strict=True)):
         # JSON spelling distinguishes booleans and floats from equal integers.
         if json.dumps(actual, sort_keys=True) != json.dumps(wanted, sort_keys=True):
             raise ValueError(f"reference mismatch in history {i}")
+    return maxima
 
 
 if __name__ == "__main__":
@@ -95,5 +96,7 @@ if __name__ == "__main__":
     parser.add_argument("reference", nargs="?", type=Path, help="optional reference JSON file")
     args = parser.parse_args()
     if args.reference:
-        verify_reference(json.loads(args.reference.read_bytes()))
-    print(json.dumps(peaks()))
+        maxima = verify_reference(json.loads(args.reference.read_bytes()))
+    else:
+        maxima = peaks()
+    print(json.dumps(maxima))

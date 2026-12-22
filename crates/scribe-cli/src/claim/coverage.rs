@@ -60,9 +60,10 @@ pub(super) fn check(
     lake_dir: &Path,
     lean_src_dir: Option<&Path>,
     receipt_out: Option<&Path>,
+    companion: Option<(&str, &str)>,
 ) -> Result<(ClaimPackage, Value), String> {
     let package = read_package(package)?;
-    let receipt = verify(&package, root, lake_dir, lean_src_dir)?;
+    let receipt = verify(&package, root, lake_dir, lean_src_dir, companion)?;
     let verification = &receipt["verification"];
     // Same serialization as 'claim verify' for THIS run. A second call builds
     // a fresh probe and has its own receipt even if the package is identical.

@@ -45,8 +45,15 @@ logs and paths. A rejected verifier run returns 3 without a success report.
 ```sh
 target/debug/scribe evidence verify examples/evidence/e02-r4 \
   --claim examples/claims/reservation.json --root . --lake-dir lean \
-  --format json > r4-report.json
+  --receipt-out r4-private-receipt.json --format json > r4-report.json
 ```
+
+The optional `--receipt-out` requires `--claim` and a new path. Keep this
+receipt private. It can contain paths and build logs. Hash its exact bytes,
+including the final newline, against `formal.run.receipt_sha256`. Resolve
+each `formal.checks[].evidence_pointer` inside that same receipt. The receipt
+records proof replay only. The mixed report separately identifies the
+experiment, manifest, input digest, checker version and formal toolchain.
 
 **Expect exit 2.** All four [reservation statements](reservation.md) pass
 replay and seven data checks pass. The projected latency exceeds the proposed
@@ -111,8 +118,9 @@ The following operations are built in. There are no package-provided scripts.
 |---|---|---|
 | `serialized_latency` | ms | `layers * ms_per_layer` |
 | `frame_count`, `directional_bytes` | frames, bytes | Length or sum of `frame_bytes` |
-| `word_mismatches` | words | Count unequal pairs of signed integers in `comparison.output` and `comparison.reference`. Unequal lengths fail. |
+| `word_mismatches` | words | Count unequal vector words in the population below or signed 64-bit integers in `comparison.output` and `comparison.reference`. Unequal lengths fail. |
 | `reported_matches` | epochs | Count true entries in `oracle_match` |
+| `all_reported_matches` | epochs | Require every flag to be true and the total to equal the target |
 | `host_p50`, `loopback_p50` | ns | Nearest-rank p50 of `host_ns` or `loopback_ns`, the lower middle sample for even counts |
 | `projected_latency`, `projected_latency_at_most` | ns | Compare the rounded projection to an exact value or inclusive upper bound |
 
@@ -121,6 +129,60 @@ All three model parameters live under `projection`. The checker rounds up once
 at the end. Integer overflow, an unsupported operation, a zero link rate or
 missing measurements yield an undetermined result. Invalid JSON, unknown
 fields and invalid manifest structure are input errors.
+
+### Requiring complete evidence
+
+Pin `expected_samples` on any sampled check. It counts words for comparisons,
+epochs for flags, timings for a p50, and frames for schedule and projection
+checks. A positive count is mandatory when this field is present. A missing,
+extra or empty population in a readable, matching file rejects the check.
+Missing files remain undetermined. Older manifest checks without a count
+evaluate only what they receive. For example, `reported_matches` counts
+successes even if failures are present.
+
+For a vector experiment, add a `population` object to the manifest and
+include a `word_mismatches` check with target zero to require equality.
+
+```json
+{
+  "first_history": 4, "histories": 1,
+  "first_epoch": 90, "epochs_per_history": 1,
+  "words_per_epoch": 2, "encoding": "i128_hex_be"
+}
+```
+
+The pinned input for that population could be
+
+```json
+{
+  "source": "synthetic",
+  "observations": [{
+    "history": 4, "epoch": 90,
+    "output": ["ffffffffffffffffffffffffffffffff", "00000000000000000000000000000001"],
+    "reference": ["ffffffffffffffffffffffffffffffff", "00000000000000000000000000000001"],
+    "oracle_match": true, "host_ns": 200
+  }]
+}
+```
+
+The axes are history, epoch within history and word, in that order. Histories
+and global epoch IDs increase consecutively from their declared starts.
+Every row has both vectors in the same declared order and exact width.
+An identity, shape or encoding error rejects checks using those rows.
+Timing and flag checks require their field on every row. Loopback and frame
+arrays remain independent. Mixing observations with top-level `comparison`,
+`oracle_match` or `host_ns` is invalid.
+
+Use exactly 32 lowercase hex digits per word, most significant byte first.
+`u128_hex_be` is unsigned and `i128_hex_be` uses two's complement. Comparison
+uses the exact bits. Producers and viewers must preserve the strings without
+rounding through floating point. Pin the manifest independently. A producer
+can otherwise change the declared population along with its data.
+
+The [R4 manifest](../examples/evidence/e02-r4/evidence.json) specifies 64
+histories with two epochs each and one peak per row. The separate archive
+reader checks the mapping against the original ZIP. The Rust checker only
+reads the bundled input. Neither step recovers missing final outputs.
 
 ### Checking a v1 cost ledger
 

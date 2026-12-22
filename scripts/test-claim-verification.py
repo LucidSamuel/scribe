@@ -25,9 +25,9 @@ with tempfile.TemporaryDirectory(prefix="ClaimRegression", dir=bench) as tempora
     package = {
         "schema_version": 1,
         "claim_id": "regression",
-        "source_revision": subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=repo, text=True
-        ).strip(),
+        # This synthetic proof is generated at runtime, even in a source ZIP.
+        # As for the external Lake fixture below, no Git revision owns it.
+        "source_revision": "a" * 40,
         "toolchain": (lake / "lean-toolchain").read_text().strip(),
         "parameters": {},
         "artifacts": {
