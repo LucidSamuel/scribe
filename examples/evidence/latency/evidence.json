@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "experiment": "Serialized layer latency",
+  "input": {
+    "path": "measurements.json",
+    "sha256": "1e845c9ff8e037ed8c7dfae87f519fb0f1b7c77d5dcd2018dd88544d97491186"
+  },
+  "checks": [
+    {"id": "total", "operation": "serialized_latency", "expected": 480, "unit": "ms"}
+  ],
+  "assumptions": ["Each layer waits for the previous layer."],
+  "limitations": ["The input is synthetic. No network timings were collected."]
+}

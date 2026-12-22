@@ -397,25 +397,18 @@ pub(crate) fn bind_and_audit(
         }
     };
 
-    // 2 + 3. Binding + axiom audit in one kernel-checked probe.
-    let bind_probe = format!(
-        "import ZkGadgets.Audit\nimport {module}\n\n\
-         /-- Binding probe: `{name}` in {module} must prove exactly the statement\n\
-         regenerated from the current circuit IR — auto-generated, do not edit. -/\n\
-         example :\n    {ty} := @{name}\n\n\
-         #audit_axioms {name}\n"
-    );
-    run_probe(
-        lake_dir,
-        &format!("BindProbe{}", sanitize(&ir.name)),
-        &bind_probe,
-    )
-    .map_err(|out| {
-        format!(
-            "{artifact} does NOT prove this circuit's statement (declaration `{name}` \
-                 missing, wrong type, or axiom-tainted):\n      {out}"
-        )
-    })?;
+    // 2 + 3. Full two-stage kernel verification: statement binding, defining
+    // module check, fresh compiled Probe.olean, independent Lean.Environment.replay
+    // of local .oleans, and transitive kernel axiom check on both declaration
+    // and binding theorem.
+    crate::claim::kernel_verify_theorem(Path::new(lake_dir), &module, &name, &ty).map_err(
+        |out| {
+            format!(
+                "{artifact} does NOT prove this circuit's statement (declaration `{name}` \
+                 missing, wrong module/type, or axiom-tainted):\n      {out}"
+            )
+        },
+    )?;
 
     // C1: hypothesis liveness, reported but not gating.
     let uses_ok = match target {
@@ -435,7 +428,7 @@ pub(crate) fn bind_and_audit(
     };
 
     Ok(cache::AuditReport {
-        axioms_ok: true, // the bind probe just gated on it
+        axioms_ok: true, // the kernel replay probe just gated on it
         uses_ok,
         artifact_audits: audit_gates_in(
             &std::fs::read_to_string(artifact).unwrap_or_default(),
@@ -444,15 +437,33 @@ pub(crate) fn bind_and_audit(
     })
 }
 
+static PROBE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Write a probe file into the lake project's Bench scratch dir, elaborate it
 /// with `lake env lean`, clean up, and return the output tail on failure.
 fn run_probe(lake_dir: &str, stem: &str, contents: &str) -> Result<(), String> {
-    let rel = format!("ZkGadgets/Bench/{stem}.lean");
+    use std::io::Write;
+    let seq = PROBE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let rel = format!(
+        "ZkGadgets/Bench/{stem}_{}_{seq}_{nonce}.lean",
+        process::id()
+    );
     let abs = Path::new(lake_dir).join(&rel);
     if let Some(parent) = abs.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("cannot create {parent:?}: {e}"))?;
     }
-    std::fs::write(&abs, contents).map_err(|e| format!("cannot write probe {abs:?}: {e}"))?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&abs)
+        .map_err(|e| format!("cannot create probe {abs:?}: {e}"))?;
+    file.write_all(contents.as_bytes())
+        .map_err(|e| format!("cannot write probe {abs:?}: {e}"))?;
+    drop(file);
     let output =
         proof_pilot::lean_runner::without_provider_credentials(&mut process::Command::new("lake"))
             .args(["env", "lean", &rel])
@@ -490,13 +501,24 @@ fn artifact_module(artifact: &str, lake_dir: &str) -> Result<String, String> {
              able to import it"
         )
     })?;
+    if rel.extension().is_none_or(|ext| ext != "lean") {
+        return Err(format!("{artifact} must be a .lean source file"));
+    }
     let no_ext = rel.with_extension("");
     let module: Vec<String> = no_ext
         .components()
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
         .collect();
-    if module.is_empty() {
-        return Err(format!("{artifact} has no module path inside {lake_dir}"));
+    if module.is_empty()
+        || module.iter().any(|part| {
+            part.is_empty()
+                || !part.as_bytes()[0].is_ascii_alphabetic()
+                || !part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
+    {
+        return Err(format!(
+            "{artifact} must have an ASCII Lean module path inside {lake_dir}"
+        ));
     }
     Ok(module.join("."))
 }

@@ -1,0 +1,163 @@
+# Reproduce a mixed evidence report
+
+Run from the root of a source checkout. The data checker needs Rust. Formal
+replay also needs the pinned Lean toolchain and Lake dependencies. See
+[installation](../book/src/guide/installation.md). No model key or GPU is
+required.
+
+## 1. Check a number without Lean
+
+```sh
+cargo build --locked -p scribe-cli
+target/debug/scribe evidence verify examples/evidence/latency --format json
+```
+
+The [manifest](../examples/evidence/latency/evidence.json) declares 480 ms.
+The checker reads 16 layers and 30 ms per layer from the pinned input, then
+multiplies them. Change only `expected` to 481 in a copy. The result becomes
+`reject` with `actual: 480`. Change the input without changing its digest and
+the integrity check rejects it before decoding. Delete the input and the check
+becomes `undetermined`.
+
+## 2. Find the boundaries of a proof
+
+```sh
+target/debug/scribe claim coverage --package examples/claims/range-check-8bit.json \
+  --root . --lake-dir lean --format json
+```
+
+Coverage reruns the [claim verifier](claim-packages.md). Each of the four rows
+identifies a declaration, its exact statement (including the hypotheses),
+axioms and the SHA-256 of the named artifact. The stronger canonical bit
+decomposition result assumes a prime larger than 256. The witness at 251
+shows why the weaker bound alone cannot identify the bits.
+
+The JSON schema is `scribe-claim-coverage-v1`. The package digest identifies
+the sealed v1 content. The declared revision is metadata. The environment
+digest, toolchain and receipt digest identify the run. A new probe can change
+receipt bytes on a repeat run. To retain that exact receipt, add
+`--receipt-out <new-file>` to the coverage command. The pointers in `checks`
+resolve within that receipt. Store it privately because it can contain build
+logs and paths. A rejected verifier run returns 3 without a success report.
+
+## 3. Replay the reservation claim alongside the R4 measurements
+
+```sh
+target/debug/scribe evidence verify examples/evidence/e02-r4 \
+  --claim examples/claims/reservation.json --root . --lake-dir lean \
+  --format json > r4-report.json
+```
+
+**Expect exit 2.** All four [reservation statements](reservation.md) pass
+replay and seven data checks pass. The projected latency exceeds the proposed
+100 ms budget. This is a useful failing example. The report keeps the formal
+result under `formal` even when the last numerical check fails. Omit
+`--format json` for the text report. Omit `--claim` to run only the data
+checks. The missing proof then appears as an explicit gap.
+
+| Question | Result | What the record supports |
+|---|---:|---|
+| Can a single slot be accepted twice? | At most once | The baseline Lean model assumes atomic transitions and durable recovery. A changed retry can be observed before refusal. A rollback control permits two accepts. |
+| Do recorded numerical peaks match? | 0 mismatches in 128 epochs | Each seeded run's maximum absolute input to a floor operation matches an independently computed peak for that history. |
+| How many original oracle flags were true? | 128 | The archive omits the candidate final vectors. Counting flags cannot independently establish equality of those vectors. |
+| What did the CPU fixture record? | 39.027189 ms p50 | 128 two-token seeded host samples on the small fixture. |
+| What did the socket test record? | 23.108624 ms p50 | 32 compact loopback samples per position. Seeded shares that schedule. There was no separate seeded TCP run. |
+| What is the full schedule? | 112 frames, 34,560,512 bytes each direction | Count and sum of the scheduled frame sizes. |
+| Does the projection fit 100 ms? | **No, 153.564841 ms** | 50 ms fixed, 1.8 ms RTT, 100 Gbit/s duplex, before additional computation. |
+
+Never add the two p50 figures. They refer to different workloads. The
+reservation proof covers a separate abstract model. Nothing in this package
+establishes that the R4 program implements that model, that full-size values
+fit the assumed 32-bit range, or that deployment preserves confidentiality.
+
+### Where the R4 input came from
+
+[The fixture](../examples/evidence/e02-r4/measurements.json) contains selected
+numeric records and flags from the 22 December 2026 E02-R4 archive. It excludes
+share digests, source code and prompts. The full archive is unnecessary for
+ordinary verification. To compare the fixture byte for byte with the original
+records, run the following command using Python 3.10 or later.
+
+```sh
+python3 scripts/check-r4-record.py /path/to/Lucid-Lab-E02-R4.zip
+```
+
+The [reader](../scripts/check-r4-record.py) pins the original ZIP digest.
+It reads only JSON from `results/seeded.json`, `results/tcp.json`,
+`results/schedules.json` and `oracle/reference.json`. It never imports or
+executes archive code. A separate [integer reference](../scripts/r4_reference.py)
+recalculates the 64 clear histories, checks 16,896 clear reference words and
+produces the expected peaks. The measurements retain the recorded order.
+Decimal milliseconds convert exactly to integer nanoseconds. The projection
+parameters are explicit scenario assumptions. Matching hashes establish byte
+identity relative to a trusted manifest. They cannot authenticate the original
+machine or the party that produced those bytes.
+
+## Data contract
+
+The directory contains `evidence.json` with `schema_version: 1`, a nonempty
+`experiment`, one `input` with relative `path` and lowercase `sha256`, one to
+32 `checks`, and string lists `assumptions` and `limitations`. Check IDs are
+unique. The manifest and input must be regular files of at most 16 MiB each.
+Keep the directory immutable during evaluation. Traversal and input symlinks
+escaping the directory are rejected. Only the hashed bytes are evaluated.
+
+Each input declares its `source` as `synthetic`, `local_fixture` or
+`recorded_fixture`. Source is a declaration. Each check specifies `id`,
+`operation`, `unit` and either an unsigned integer `expected` or a `ledger_id`.
+The following operations are built in. There are no package-provided scripts.
+
+| Operation | Unit | Calculation |
+|---|---|---|
+| `serialized_latency` | ms | `layers * ms_per_layer` |
+| `frame_count`, `directional_bytes` | frames, bytes | Length or sum of `frame_bytes` |
+| `word_mismatches` | words | Count unequal pairs of signed integers in `comparison.output` and `comparison.reference`. Unequal lengths fail. |
+| `reported_matches` | epochs | Count true entries in `oracle_match` |
+| `host_p50`, `loopback_p50` | ns | Nearest-rank p50 of `host_ns` or `loopback_ns`, the lower middle sample for even counts |
+| `projected_latency`, `projected_latency_at_most` | ns | Compare the rounded projection to an exact value or inclusive upper bound |
+
+The projection is `fixed_ns + frame_count * rtt_ns / 2 + directional_bytes * 8 / link_gbps`.
+All three model parameters live under `projection`. The checker rounds up once
+at the end. Integer overflow, an unsupported operation, a zero link rate or
+missing measurements yield an undetermined result. Invalid JSON, unknown
+fields and invalid manifest structure are input errors.
+
+### Checking a v1 cost ledger
+
+Pin both `claim_id` and `claim_sha256` in the manifest. The digest is
+`package_sha256` from `scribe claim seal`, distinct from a raw file hash.
+Pass the package separately with `--claim`. Only use a trusted Lake project
+and trusted statements. Lean elaboration can execute code and Lake can write
+build files. The measurement manifest cannot select the project.
+
+A ledger check reads its integer target from the named cost entry of the
+freshly verified companion. The unit must agree and the entry must reference
+an artifact with the exact input digest. The method is defined by the
+measurement manifest. Its appropriateness for the ledger's stated scope
+still requires review. Rational targets are currently unsupported. Other
+costs and heuristics remain outside the check. The original v1 verifier still
+requires a theorem and leaves costs unverified.
+
+### Reading JSON in CI
+
+The `scribe-evidence-report-v1` document has a top-level `outcome` and
+`exit_code`, an independent `artifact_integrity` result, and individual checks
+with `method`, `outcome`, `coverage`, `reason`, `discrimination`, `actual` and
+`target`. Deduplicate inputs using their digests. A report is a run record.
+Recalculate results from the source records before relying on them.
+
+| Exit | Meaning |
+|---|---|
+| 0 | All requested checks accepted. Review remaining scope gaps separately. |
+| 1 | At least one requested check is undetermined or the required companion is absent. |
+| 2 | A check rejected the input or target. Rejection takes precedence over missing evidence. |
+| 3 | Malformed input, tool error, failed formal replay or mismatched companion. No success report. |
+
+Run these regression checks after building the CLI. The last one constructs
+two independently sealed ledgers for the same valid arithmetic theorem.
+
+```sh
+python3 scripts/test-coverage.py
+python3 scripts/test-evidence.py --with-lean
+python3 scripts/test-mixed-ledger.py
+```

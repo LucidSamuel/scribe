@@ -1,4 +1,4 @@
-//! Calibrated numerical, performance, scheduling, and agentic triage validation
+//! Calibrated numerical, performance, scheduling, and triage validation
 //! for frontier ML training workloads, built on [`scribe_core`].
 //!
 //! This crate proves [`scribe_core`]'s domain-independent verdict thesis
@@ -17,7 +17,7 @@
 //! 3. **Non-parametric statistical performance oracle** ([`perf`]): warmup-trimmed
 //!    median latency ratios, deterministic bootstrap 95% CIs, Mann–Whitney U
 //!    z-scores, and strict `Outcome::Undetermined` classification under noisy jitter.
-//! 4. **Autonomous failure-investigation & anti-reward-hacking triage** ([`triage`]):
+//! 4. **Failure investigation and patch evaluation** ([`triage`]):
 //!    delta-debugging minimal-repro shrinker + strict patch verification rejecting
 //!    tolerance-widening, test-weakening, escape-introducing, or perf-regressing fixes.
 
@@ -50,6 +50,8 @@ use serde::Serialize;
 #[derive(Debug, Clone, Serialize)]
 pub struct FullWorkloadCalibrationReport {
     pub schema_version: u32,
+    pub scope: &'static str,
+    pub scheduler_basis: &'static str,
     pub numerical: CalibrationComparisonReport,
     pub scheduler_efficiency: ScheduleEfficiencyComparison,
     pub perf_discrimination: DiscriminationReport,
@@ -131,6 +133,8 @@ pub fn run_full_calibration() -> FullWorkloadCalibrationReport {
 
     FullWorkloadCalibrationReport {
         schema_version: 1,
+        scope: "Offline simulation of numerical kernels with synthetic performance samples.",
+        scheduler_basis: "Modeled savings use assigned costs, priorities from known labels, a cache seeded with safe controls and early cancellation.",
         numerical,
         scheduler_efficiency,
         perf_discrimination,
@@ -242,7 +246,7 @@ pub fn run_triage_demonstration(mutant: WorkloadMutant) -> Result<TriageDossier,
         max_patch_attempts: 4,
     });
 
-    let dossier = engine
+    let mut dossier = engine
         .investigate(
             format!("triage-{}", mutant.id()),
             initial_case,
@@ -306,6 +310,11 @@ pub fn run_triage_demonstration(mutant: WorkloadMutant) -> Result<TriageDossier,
         )
         .ok_or_else(|| format!("shrinker did not confirm failure for '{}'", mutant.id()))?;
 
+    dossier.scope = Some(
+        "Offline simulation with three predefined patch attempts and synthetic performance samples."
+            .into(),
+    );
+    dossier.sealed_sha256 = dossier.compute_seal();
     Ok(dossier)
 }
 
@@ -373,6 +382,9 @@ mod integration_tests {
             dossier.attempts[2].verdict,
             PatchVerdict::Accept { .. }
         ));
+        let mut stripped = dossier;
+        assert!(stripped.scope.take().is_some());
+        assert!(!stripped.verify_seal());
     }
 
     #[test]

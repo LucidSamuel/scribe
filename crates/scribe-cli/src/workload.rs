@@ -1,4 +1,4 @@
-//! CLI surface for ML training workload validation and agentic triage (`scribe workload`).
+//! CLI surface for ML training workload validation and simulated triage (`scribe workload`).
 use clap::{Args, Subcommand};
 use oracle_workload::{
     mutants::WorkloadMutant,
@@ -17,15 +17,13 @@ pub(crate) struct WorkloadArgs {
 
 #[derive(Subcommand)]
 enum WorkloadCommand {
-    /// Run Naive `randn`+`allclose` vs. Calibrated adversarial numerical calibration,
-    /// tiered scheduler efficiency comparison, and statistical perf oracle calibration.
+    /// Run a numerical simulation, modeled scheduler comparison and synthetic performance checks.
     Calibrate {
         /// Optional new output directory for `report.json`, `summary.txt`, and `report.html`.
         #[arg(long)]
         output: Option<PathBuf>,
     },
-    /// Run the delta-debugging minimal-repro shrinker and anti-reward-hacking
-    /// fix-verification triage loop on a failing ML kernel defect.
+    /// Minimize a simulated failure and evaluate three predefined patch attempts.
     Triage {
         /// Mutant id from `workload-numerical-v1` (default: `flash-attn-missing-tail-mask`).
         #[arg(long, default_value = "flash-attn-missing-tail-mask")]
@@ -42,17 +40,18 @@ fn render_calibration_summary(report: &FullWorkloadCalibrationReport) -> String 
     let sched = &report.scheduler_efficiency;
     let perf = &report.perf_discrimination;
     let mut out = format!(
-        "Scribe ML Workload Validation — corpus {}\n\n\
-         1. Numerical Oracle Calibration (4 kernels x 20 mutants: 16 harmful, 4 safe)\n\
+        "Scribe ML Workload Validation — corpus {}\n{}\n\n\
+         1. Numerical Oracle Calibration (4 kernels, 20 variants: 16 harmful, 4 safe)\n\
             Naive (randn + allclose 1e-2): {}/{} caught, {}/{} safe accepted — ESCAPED: {}\n\
             Calibrated (7 adversarial regimes + fp64 ref): {}/{} caught, {}/{} safe accepted — ESCAPED: {}\n\n\
-         2. Tiered Validation Scheduler Efficiency (brute-force vs. cached+prioritized+early-stop)\n\
-            Compute saved: {} ms ({:.1}%)\n\
-            Signal efficiency gain: {:.2}x ({:.2} vs {:.2} checks/compute-sec)\n\n\
+         2. Modeled scheduler efficiency — {}\n\
+            Modeled compute saved: {} ms ({:.1}%)\n\
+            Modeled signal efficiency gain: {:.2}x ({:.2} vs {:.2} checks/compute-sec)\n\n\
          3. Statistical Performance Regression Oracle (Mann-Whitney U + Bootstrap 95% CI)\n\
             Calibration: {}/{} regressions caught, {}/{} safe accepted, {} escapes\n\
             Noisy-jitter control: {}\n",
         report.numerical.corpus_version,
+        report.scope,
         naive.negatives_caught,
         naive.negatives_total,
         naive.positives_accepted,
@@ -63,6 +62,7 @@ fn render_calibration_summary(report: &FullWorkloadCalibrationReport) -> String 
         cal.positives_accepted,
         cal.positives_total,
         cal.escaped.len(),
+        report.scheduler_basis,
         sched.compute_saved_ms,
         sched.compute_saved_pct,
         sched.signal_efficiency_gain,
@@ -98,7 +98,7 @@ fn render_calibration_summary(report: &FullWorkloadCalibrationReport) -> String 
 
 fn render_triage_summary(dossier: &TriageDossier) -> String {
     let mut out = format!(
-        "Scribe ML Workload Triage Dossier — {}\n\n\
+        "Scribe ML Workload Triage Dossier — {}\n{}\n\n\
          Kernel: {}\n\
          Final status: {:?}\n\
          Sealed SHA-256: {}\n\
@@ -106,6 +106,7 @@ fn render_triage_summary(dossier: &TriageDossier) -> String {
          Minimal repro shape:   batch={}, seq_len={}, hidden_dim={}, block_size={}, ranks={} ({} shrink evals, {:.1}x volume reduction)\n\n\
          Patch Verification Gate (anti-reward-hacking + corpus discrimination + perf parity):\n",
         dossier.incident_id,
+        dossier.scope.as_deref().unwrap_or("Scope unspecified"),
         dossier.kernel.as_str(),
         dossier.final_status,
         dossier.sealed_sha256,

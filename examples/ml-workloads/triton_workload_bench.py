@@ -8,7 +8,7 @@ training kernels x 5 variants (4 safe controls + 16 planted harmful mutants =
 
 Modes:
   --mode dry-run  Zero external dependencies (stdlib only). Prints the exact
-                  4-kernel x 20-mutant validation matrix and planned GPU run.
+                  4-kernel, 20-entry validation matrix and planned GPU run.
   --mode cpu      Executes PyTorch CPU kernels against fp64 references.
   --mode gpu      Executes Triton CUDA kernels (with PyTorch CUDA fallback when
                   Triton is absent), captures warmup-trimmed CUDA event
@@ -34,33 +34,12 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 # ---------------------------------------------------------------------------
-# Optional PyTorch / Triton imports (deferred safely so dry-run & py_compile
-# work with zero third-party packages on Python 3.9+).
+# Execution modes load these only after argument parsing. Triton inspects the
+# kernel functions' globals when compiling calls to tl.* and other kernels.
 # ---------------------------------------------------------------------------
-_HAS_TORCH = False
-_HAS_TRITON = False
 torch: Any = None
 triton: Any = None
 tl: Any = None
-
-try:  # pragma: no cover - optional runtime dependency
-    import torch as _torch
-
-    torch = _torch
-    _HAS_TORCH = True
-except ImportError:
-    pass
-
-if _HAS_TORCH:
-    try:  # pragma: no cover - optional GPU JIT compiler
-        import triton as _triton
-        import triton.language as _tl
-
-        triton = _triton
-        tl = _tl
-        _HAS_TRITON = True
-    except ImportError:
-        pass
 
 
 # ---------------------------------------------------------------------------
@@ -406,22 +385,22 @@ def _next_power_of_two(value: int) -> int:
 
 def collect_hardware_metadata(mode: str, use_triton: bool) -> Dict[str, Any]:
     """Gather reproducible GPU/CPU/software metadata without crashing offline."""
-    cuda_available = bool(_HAS_TORCH and torch.cuda.is_available())
+    cuda_available = torch.cuda.is_available() if mode == "gpu" else None
     meta: Dict[str, Any] = {
         "device": "dry-run",
         "backend": "dry-run",
         "cuda_available": cuda_available,
-        "triton_available": _HAS_TRITON,
-        "torch_version": getattr(torch, "__version__", None) if _HAS_TORCH else None,
-        "triton_version": getattr(triton, "__version__", None) if _HAS_TRITON else None,
+        "triton_available": triton is not None if mode == "gpu" and use_triton else None,
+        "torch_version": getattr(torch, "__version__", None) if mode != "dry-run" else None,
+        "triton_version": getattr(triton, "__version__", None) if mode == "gpu" and use_triton else None,
         "cuda_version": (
-            getattr(getattr(torch, "version", None), "cuda", None) if _HAS_TORCH else None
+            getattr(getattr(torch, "version", None), "cuda", None) if mode != "dry-run" else None
         ),
         "driver_version": None,
         "sm_clock_mhz": None,
         "max_sm_clock_mhz": None,
         "memory_total_mib": None,
-        "gpu_count": int(torch.cuda.device_count()) if cuda_available else 0,
+        "gpu_count": int(torch.cuda.device_count()) if cuda_available else None,
         "python_version": platform.python_version(),
         "platform": platform.platform(),
     }
@@ -431,7 +410,7 @@ def collect_hardware_metadata(mode: str, use_triton: bool) -> Dict[str, Any]:
 
     if mode == "gpu" and cuda_available:
         meta["device"] = str(torch.cuda.get_device_name(0))
-        meta["backend"] = "triton+cuda" if (use_triton and _HAS_TRITON) else "pytorch+cuda"
+        meta["backend"] = "triton+cuda" if (use_triton and triton is not None) else "pytorch+cuda"
         try:
             proc = subprocess.run(
                 [
@@ -853,7 +832,9 @@ REFERENCE_FNS: Dict[str, Callable[[Dict[str, Any], WorkloadShape], Any]] = {
 # Triton GPU kernels (compiled only when Triton is installed)
 # ---------------------------------------------------------------------------
 
-if _HAS_TRITON:
+def _define_triton_kernels() -> None:
+    global _rmsnorm_triton_kernel, _online_softmax_attn_triton_kernel
+    global _triton_quant_dequant_e4m3fn, _block_fp8_gemm_triton_kernel, _grad_clip_norm_triton_kernel
 
     @triton.jit
     def _rmsnorm_triton_kernel(
@@ -1235,7 +1216,7 @@ def run_rmsnorm(
     mutant_unscaled = fault_kind == "unscaled_mean"
 
     x_padded = _pad_last_dim_with_poison(x, blk)
-    if use_triton and _HAS_TRITON and x.is_cuda:
+    if use_triton and triton is not None and x.is_cuda:
         y = torch.empty_like(x)
         # Use tile size 4 for bf16_accum so element-level bf16 swamping manifests
         # faithfully even on compact hidden_dim=64 calibration shapes.
@@ -1294,7 +1275,7 @@ def run_online_softmax_attention(
     mutant_bf16 = fault_kind == "bf16_exp_accum"
     mutant_stale_max = fault_kind == "stale_max_rescale"
 
-    if use_triton and _HAS_TRITON and q.is_cuda:
+    if use_triton and triton is not None and q.is_cuda:
         blk_m = _next_power_of_two(blk)
         blk_n = _next_power_of_two(blk)
         head_d = _next_power_of_two(d)
@@ -1406,7 +1387,7 @@ def run_block_fp8_gemm(
     mutant_fp16 = fault_kind == "fp16_accum"
     max_const = FP8_E4M3_MAX_WRONG if mutant_wrong_max else FP8_E4M3_MAX_VALID
 
-    if use_triton and _HAS_TRITON and a.is_cuda:
+    if use_triton and triton is not None and a.is_cuda:
         blk_m = max(16, _next_power_of_two(blk))
         blk_n = max(16, _next_power_of_two(blk))
         blk_k = max(16, _next_power_of_two(blk))
@@ -1490,7 +1471,7 @@ def run_distributed_grad_clip(
     mutant_bf16 = fault_kind == "bf16_norm_accum"
     mutant_zero_nan = fault_kind == "zero_norm_nan"
 
-    if use_triton and _HAS_TRITON and grads.is_cuda:
+    if use_triton and triton is not None and grads.is_cuda:
         per_rank_sq = torch.empty((ranks,), dtype=torch.float32, device=grads.device)
         triton_blk = 4 if mutant_bf16 else _next_power_of_two(shape.block_size)
         _grad_clip_norm_triton_kernel[(ranks,)](
@@ -1642,7 +1623,7 @@ def run_benchmark(
     is_cuda = mode == "gpu"
     device = "cuda" if is_cuda else "cpu"
     hw = collect_hardware_metadata(mode, use_triton=use_triton)
-    active_triton = bool(is_cuda and use_triton and _HAS_TRITON)
+    active_triton = bool(is_cuda and use_triton and triton is not None)
 
     naive_caught = 0
     naive_escaped: List[str] = []
@@ -1793,7 +1774,7 @@ def run_benchmark(
 
 
 def print_summary(report: Dict[str, Any]) -> None:
-    """Render a crisp terminal table of the 4 kernels x 20 mutants matrix."""
+    """Render a crisp terminal table of the 4 kernels and 20 variants."""
     hw = report["hardware"]
     mode = report["mode"]
     print(f"Scribe ML Workload Validation Benchmark [{mode}]")
@@ -1809,7 +1790,7 @@ def print_summary(report: Dict[str, Any]) -> None:
     print("")
 
     total_mutants = sum(len(k["mutants"]) for k in report["kernels"])
-    print(f"Matrix: {len(report['kernels'])} kernels x {total_mutants} corpus entries")
+    print(f"Matrix: {len(report['kernels'])} kernels, {total_mutants} corpus entries")
     header = f"{'#':>2}  {'Kernel':<24}  {'Mutant ID':<34}  {'Class':<7}  {'Naive':<8}  {'Calibrated / Catching Regime'}"
     print(header)
     print("-" * len(header))
@@ -1926,9 +1907,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"\nWrote dry-run plan JSON to {args.output}")
         return 0
 
-    if not _HAS_TORCH:
+    global torch, triton, tl
+    try:
+        import torch
+    except (ImportError, OSError, RuntimeError) as error:
         print(
-            "ERROR: PyTorch is required for --mode cpu and --mode gpu. "
+            f"ERROR: Cannot load PyTorch for --mode {args.mode}: {error}. "
             "Install torch (and triton for GPU JIT) or run --mode dry-run.",
             file=sys.stderr,
         )
@@ -1941,6 +1925,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             file=sys.stderr,
         )
         return 3
+
+    if args.mode == "gpu" and not args.no_triton:
+        try:
+            import triton
+            import triton.language as tl
+            _define_triton_kernels()
+        except (ImportError, OSError, RuntimeError) as error:
+            triton = tl = None
+            print(f"WARNING: Cannot load Triton: {error}. Using PyTorch CUDA.", file=sys.stderr)
 
     report = run_benchmark(
         mode=args.mode,

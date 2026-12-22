@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "experiment": "E02-R4 seeded rounding, two-token CPU fixture and full-size schedule",
+  "input": {
+    "path": "measurements.json",
+    "sha256": "87f08256fa241c6aabe8e13dda9ad7e46ea7b65e4aa4db97cfc5ba12196411dd"
+  },
+  "claim_id": "reservation-at-most-once",
+  "claim_sha256": "f1862e3b3af9a7acf06d60078e8feede7dfeab1f57cf2c509078821e5049c0c8",
+  "checks": [
+    {"id": "pre_floor_peak_mismatches", "operation": "word_mismatches", "expected": 0, "unit": "words"},
+    {"id": "recorded_oracle_match_flags", "operation": "reported_matches", "expected": 128, "unit": "epochs"},
+    {"id": "two_token_cpu_p50", "operation": "host_p50", "expected": 39027189, "unit": "ns"},
+    {"id": "compact_loopback_p50", "operation": "loopback_p50", "expected": 23108624, "unit": "ns"},
+    {"id": "scheduled_frames", "operation": "frame_count", "expected": 112, "unit": "frames"},
+    {"id": "scheduled_bytes_per_direction", "operation": "directional_bytes", "expected": 34560512, "unit": "bytes"},
+    {"id": "full_size_projection", "operation": "projected_latency", "expected": 153564841, "unit": "ns"},
+    {"id": "projected_100ms_budget", "operation": "projected_latency_at_most", "expected": 100000000, "unit": "ns"}
+  ],
+  "assumptions": [
+    "The receiver serializes transitions for one durable resource in one epoch. A changed retry requires a stronger sender fault.",
+    "The seeded method shares the compact frame schedule. The TCP samples cover compact loopback only.",
+    "The projection assumes 50 ms fixed work, half of 1.8 ms RTT per frame, 100 Gbit/s duplex and no additional computation."
+  ],
+  "limitations": [
+    "The peak comparison covers 128 recorded maxima over 64 histories. Candidate final vectors are absent. Match flags are counted as reported.",
+    "The 32-bit range assumption for a full model is unverified. The projection is conditional.",
+    "The Lean model does not verify this implementation. A rejected retry may already be visible. Confidentiality, independent custody and deployment suitability remain unverified."
+  ]
+}

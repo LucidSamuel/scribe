@@ -1,4 +1,4 @@
-# Claim packages: first implementation
+# Claim packages
 
 Scribe can seal generic protocol claim metadata and local evidence files:
 
@@ -34,25 +34,42 @@ provenance, establish cost bounds, or run a committee. A seal has private fields
 and no Deserialize implementation so Rust callers must pass validation to obtain
 one; untrusted JSON envelopes still need independent validation.
 
-## Verify theorem statements with Lean
+## Verify theorem statements in a trusted Lean project
 
 ```sh
 cargo run -p scribe-cli -- claim verify \
   --package examples/claims/poseidon-sbox.json --root . --lake-dir lean
 ```
 
-This example checks Scribe's existing x^5 S-box gadget, not the Orchard
-permutation or a collision. Verification builds the proof modules, parses each
-package statement as a single Lean term, binds it to the named theorem, sends
-the binding through the kernel, verifies that the theorem is defined in its
-named artifact module (not merely a transitive import), and checks actual transitive axioms against
-both the package declaration and the trusted allowlist. It then runs an
-independent `Lean.Environment.replay` pass that reads every local Lake-project
-`.olean` in the transitive import closure of the target artifacts plus the
-compiled `Probe.olean` as data (without importing local modules), re-checks
-every local declaration through Lean's kernel, confirms each theorem is defined
-in its replayed artifact module with a replayed `claimBinding` theorem, and
-independently walks `env.toKernelEnv` to verify the exact transitive axiom set.
+To verify an **external Lean 4 project** without changing its source files,
+keep the package outside the project if desired. Lake may create or update
+`.lake/` and `lake-manifest.json` during the build.
+
+```sh
+cargo run -p scribe-cli -- claim sync \
+  --package /path/to/claim.json --root /path/to/repo --write
+cargo run -p scribe-cli -- claim verify \
+  --package /path/to/claim.json \
+  --root /path/to/repo \
+  --lake-dir /path/to/repo \
+  --lean-src-dir src
+```
+
+Omit `--lean-src-dir src` for projects with sources at the Lake root.
+Verification builds the target proof modules, emits
+a self-contained probe in a temporary directory outside the project,
+parses each package statement as a single Lean term,
+binds it to the named theorem, sends the binding through the kernel, verifies
+that the theorem is defined in its named artifact module (not merely a
+transitive import), and checks actual transitive axioms against both the
+package declaration and the trusted allowlist. It then runs an independent
+`Lean.Environment.replay` pass that reads every local Lake-project `.olean` in
+the transitive import closure of the target artifacts plus the compiled
+`Probe.olean` as data (without importing local modules), re-checks every local
+declaration through Lean's kernel, confirms each theorem is defined in its
+replayed artifact module with a replayed `claimBinding` theorem pointing
+directly to the declaration, and independently walks `env.toKernelEnv` to
+verify the exact transitive axiom set.
 A successful JSON receipt includes the sealed package, probe, kernel-replay
 record (`verification.kernel_replay`), build transcript, toolchain, and
 Scribe's environment fingerprint. Lean must finish, produce a fresh compiled
@@ -85,35 +102,16 @@ cargo build -p scribe-cli
 python3 scripts/test-claim-verification.py
 ```
 
-## Orchard model example
-
-The organizer profile, constants, resource model, scoring policy and claim
-schema are now pinned. The Orchard model includes a kernel-checked reference
-vector, canonical encoding checks, and a baseline polynomial degree bound.
-Verify its example package with:
+## Inspect coverage
 
 ```sh
-cargo run -p scribe-cli -- claim verify --package examples/claims/orchard-model.json --root . --lake-dir lean
+cargo run -p scribe-cli -- claim coverage --package examples/claims/range-check-8bit.json \
+  --root . --lake-dir lean --format json
 ```
 
-See [Orchard verification examples](hashsmash-audit.md) for the model,
-differential checks, and accounting example. The package covers the listed
-Lean declarations and their assumptions.
-
-## Recursive cost correction
-
-The separate `examples/claims/orchard-accounting.json` package binds four
-kernel-checked results: the correction recurrence's closed form, its sum over
-the transcribed outer-call schedule, the revised total, and added code bytes.
-
-```sh
-python3 scripts/audit-orchard-accounting.py
-cargo run -p scribe-cli -- claim verify --package examples/claims/orchard-accounting.json --root . --lake-dir lean
-```
-
-The Python audit independently evaluates the recurrence and closed form, then
-uses 80-digit decimal arithmetic to project the five-decimal score. The Lean
-package proves integer arithmetic only. The schedule and prices remain inputs;
-neither check proves that an implementation follows them or that the full cost
-ledger is complete. The example source revision records the base commit;
-artifact hashes identify the proof bytes added after that revision.
+Inspect the four checked statements and the separate gaps for intended meaning,
+implementation correspondence, serialization, executable and hardware. Add
+`--receipt-out <new-file>` to save the full verification receipt. Its bytes
+can vary by run even when the package and environment digests remain stable.
+Review logs and paths before sharing it. For experimental arithmetic, see
+[evidence verification](evidence.md).

@@ -129,20 +129,36 @@ pub fn lookup(dir: &Path, fp: &str) -> Option<CacheRecord> {
 /// invalid the moment any of these change — a different Mathlib revision or
 /// an edited `Audit.lean` re-opens the question the kernel answered.
 pub fn environment_fingerprint(lake_dir: &str) -> io::Result<String> {
+    environment_fingerprint_inner(lake_dir, true)
+}
+
+/// Fingerprint of the Lake project's immutable source inputs (`lean-toolchain`,
+/// `lakefile.toml`, and local `.lean` files, excluding `lake-manifest.json`
+/// which `lake build` may materialize on a fresh external project's first run).
+pub fn sources_fingerprint(lake_dir: &str) -> io::Result<String> {
+    environment_fingerprint_inner(lake_dir, false)
+}
+
+fn environment_fingerprint_inner(lake_dir: &str, include_manifest: bool) -> io::Result<String> {
     let lake = Path::new(lake_dir);
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
 
-    for meta in ["lean-toolchain", "lakefile.toml", "lake-manifest.json"] {
+    let meta_files: &[&str] = if include_manifest {
+        &["lean-toolchain", "lakefile.toml", "lake-manifest.json"]
+    } else {
+        &["lean-toolchain", "lakefile.toml"]
+    };
+    for meta in meta_files {
         let p = lake.join(meta);
         match std::fs::read(&p) {
-            Ok(bytes) => entries.push((meta.to_string(), bytes)),
+            Ok(bytes) => entries.push(((*meta).to_string(), bytes)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
     }
 
     let mut lean_files: Vec<PathBuf> = Vec::new();
-    collect_lean_sources(lake, &mut lean_files)?;
+    collect_lean_sources(lake, lake, &mut lean_files)?;
     for p in lean_files {
         let rel = p
             .strip_prefix(lake)
@@ -164,22 +180,28 @@ pub fn environment_fingerprint(lake_dir: &str) -> io::Result<String> {
     Ok(hex(&hasher.finalize()))
 }
 
-fn collect_lean_sources(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Ok(());
-    };
-    for entry in entries.flatten() {
+fn collect_lean_sources(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
         let path = entry.path();
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if path.is_dir() {
-            // Bench/ holds per-run generated scaffolds and probes; .lake and
-            // lakefile caches are build products, not proof sources.
-            if name == "Bench" || name.starts_with('.') {
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            // Skip hidden build/VCS dirs (.lake, .git) and Scribe's own generated
+            // scratch/evidence directories, without skipping legitimate external
+            // `Bench/` directories in third-party Lake projects.
+            if name.starts_with('.') {
                 continue;
             }
-            collect_lean_sources(&path, out)?;
-        } else if path.extension().is_some_and(|e| e == "lean") {
+            if let Ok(rel) = path.strip_prefix(root) {
+                let rel_str = rel.to_string_lossy().replace('\\', "/");
+                if rel_str == "ZkGadgets/Bench" || rel_str == "ZkGadgets/Evidence" {
+                    continue;
+                }
+            }
+            collect_lean_sources(root, &path, out)?;
+        } else if file_type.is_file() && path.extension().is_some_and(|e| e == "lean") {
             out.push(path);
         }
     }

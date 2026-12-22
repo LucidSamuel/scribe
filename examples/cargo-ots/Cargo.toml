@@ -1,0 +1,8 @@
+[package]
+name = "cargo-ots"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Offline WOTS+C / domain-separated hash-based OTS example for Scribe Cargo mutation calibration"
+
+[workspace]

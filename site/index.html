@@ -1,0 +1,1398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scribe: don't trust green CI. Prove your checks can fail.</title>
+<meta name="description" content="Scribe grades tests, formal proofs, and protocol invariants against planted bugs and an independent Lean 4 kernel replay, and reports whether each check was able to fail.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Gloock&family=Hanken+Grotesk:wght@400;500;600&family=Martian+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script>document.documentElement.classList.add('js');</script>
+<style>
+/* The palette is the verdict: green for accept, red for reject, amber for
+   undetermined. Ink and paper carry everything else. */
+:root {
+  --green: #1fd07c;
+  --red: #ff3b2f;
+  --amber: #ffb61e;
+  --ink: #08110c;
+  --paper: #f1f4ee;
+  --display: "Gloock", "Iowan Old Style", Georgia, serif;
+  --sans: "Hanken Grotesk", system-ui, -apple-system, sans-serif;
+  --mono: "Martian Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --gutter: clamp(1.25rem, 4.5vw, 4.5rem);
+  --ease: cubic-bezier(0.2, 0.75, 0.15, 1);
+}
+.band, body {
+  --bg: var(--paper);
+  --fg: var(--ink);
+  --dim: #2c3a32;
+  --mute: #66756b;
+  --line: rgba(8, 17, 12, 0.16);
+  --line-strong: rgba(8, 17, 12, 0.9);
+  --tint: rgba(8, 17, 12, 0.05);
+  --ok: #0b7a43;
+  --bad: #d22417;
+  --warn: #8f5d00;
+}
+.band-ink {
+  --bg: var(--ink);
+  --fg: #f1f4ee;
+  --dim: #c9d3cb;
+  --mute: #7f8f85;
+  --line: rgba(241, 244, 238, 0.15);
+  --line-strong: rgba(241, 244, 238, 0.85);
+  --tint: rgba(241, 244, 238, 0.05);
+  --ok: var(--green);
+  --bad: #ff6a5f;
+  --warn: var(--amber);
+}
+.band-green {
+  --bg: var(--green);
+  --fg: var(--ink);
+  --dim: #0b2a1a;
+  --mute: #0e4a2c;
+  --line: rgba(8, 17, 12, 0.22);
+  --line-strong: var(--ink);
+  --tint: rgba(8, 17, 12, 0.07);
+}
+
+* { box-sizing: border-box; }
+html { background: var(--green); }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--sans);
+  font-size: 1.125rem;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+a { color: inherit; text-underline-offset: 0.2em; text-decoration-thickness: 1px; }
+:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+code, pre { font-family: var(--mono); }
+p code, li code, span code, small code {
+  font-size: 0.78em;
+  background: var(--tint);
+  padding: 0.15em 0.4em;
+  border-radius: 3px;
+}
+h1, h2, h3, p { margin: 0; }
+h1, h2 { font-family: var(--display); font-weight: 400; letter-spacing: -0.02em; line-height: 0.96; text-wrap: balance; }
+h2 { font-size: clamp(2.5rem, 6.2vw, 6rem); max-width: 14ch; }
+h3 { font-family: var(--display); font-weight: 400; font-size: clamp(1.5rem, 2.2vw, 2rem); line-height: 1.05; letter-spacing: -0.01em; }
+.mono {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  line-height: 1.6;
+  letter-spacing: 0.02em;
+  color: var(--mute);
+}
+.band { background: var(--bg); color: var(--fg); position: relative; }
+.wrap { padding: clamp(4.5rem, 10vw, 9rem) var(--gutter); }
+.lead { margin-top: 1.75rem; max-width: 33em; color: var(--dim); font-size: clamp(1.125rem, 1.5vw, 1.35rem); line-height: 1.38; }
+.kicker { display: block; margin-bottom: 1.4rem; color: var(--fg); }
+
+/* ---------- motion primitives ---------- */
+.js [data-rv] { opacity: 0; transform: translateY(1.6rem); transition: opacity 0.9s var(--ease), transform 0.9s var(--ease); transition-delay: calc(var(--d, 0) * 90ms); }
+.js [data-rv].in { opacity: 1; transform: none; }
+.js h2[data-rv], .js h1[data-rv] { clip-path: inset(0 0 100% 0); transform: translateY(0.35em); transition: clip-path 1.1s var(--ease), transform 1.1s var(--ease), opacity 0.4s; }
+.js h2[data-rv].in, .js h1[data-rv].in { clip-path: inset(-0.2em -0.1em -0.2em -0.1em); }
+
+/* ---------- buttons ---------- */
+.btn {
+  display: inline-flex; align-items: center; gap: 0.7em;
+  font-family: var(--mono); font-size: 0.72rem; letter-spacing: 0.02em;
+  text-decoration: none; white-space: nowrap; cursor: pointer;
+  padding: 1.1em 1.5em; border-radius: 999px; border: 1px solid var(--fg);
+  background: var(--fg); color: var(--bg);
+  transition: transform 0.35s var(--ease), background 0.25s, color 0.25s;
+}
+.btn:hover { transform: translateY(-3px); }
+.btn-line { background: transparent; color: var(--fg); }
+.btn-line:hover { background: var(--fg); color: var(--bg); }
+
+/* ---------- nav ---------- */
+.nav { position: absolute; z-index: 5; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 2rem; padding: 1.4rem var(--gutter); }
+.brand { font-family: var(--display); font-size: 1.7rem; line-height: 1; text-decoration: none; letter-spacing: -0.02em; }
+.nav ul { display: flex; gap: 1.9rem; margin: 0 0 0 auto; padding: 0; list-style: none; }
+.nav ul a { text-decoration: none; color: var(--fg); position: relative; }
+.nav ul a::after { content: ""; position: absolute; left: 0; right: 0; bottom: -4px; height: 1px; background: currentColor; transform: scaleX(0); transform-origin: left; transition: transform 0.4s var(--ease); }
+.nav ul a:hover::after { transform: scaleX(1); }
+
+/* ---------- hero ---------- */
+.hero { min-height: 100svh; display: flex; flex-direction: column; justify-content: flex-end; padding: 7.5rem var(--gutter) clamp(2rem, 5vw, 4rem); overflow: hidden; }
+#net { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
+.hero-copy { position: relative; z-index: 2; pointer-events: none; max-width: min(46rem, 58%); }
+.hero-copy > * { pointer-events: auto; }
+.ci {
+  display: inline-flex; align-items: center; gap: 0.7rem; margin-bottom: 2rem;
+  padding: 0.55rem 0.95rem 0.55rem 0.7rem; border: 1px solid var(--ink); border-radius: 999px; color: var(--ink);
+}
+.ci i { width: 1.05rem; height: 1.05rem; border-radius: 50%; background: var(--ink); position: relative; flex: none; }
+.ci i::after { content: ""; position: absolute; left: 0.3rem; top: 0.2rem; width: 0.3rem; height: 0.5rem; border: solid var(--green); border-width: 0 2px 2px 0; transform: rotate(40deg); }
+h1 { font-size: clamp(3rem, 7.1vw, 7.25rem); line-height: 0.95; }
+.hero-sub { margin-top: 2rem; max-width: 31em; font-size: clamp(1.1rem, 1.45vw, 1.3rem); line-height: 1.38; color: var(--dim); }
+.hero-sub strong { font-weight: 600; color: var(--fg); }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 0.8rem; margin-top: 2.2rem; }
+.hero-hint { position: absolute; z-index: 2; right: calc(var(--gutter) + 1.5rem); top: 7.5rem; text-align: right; color: var(--ink); max-width: 15rem; }
+
+/* ---------- the escape thread ---------- */
+.page { position: relative; }
+.thread, .thread-tip { position: absolute; z-index: 4; right: calc(var(--gutter) * 0.5); pointer-events: none; }
+.thread { width: 2px; background: var(--red); transform-origin: top; transform: scaleY(0); will-change: transform; }
+.thread-tip { width: 12px; height: 12px; margin-right: -5px; background: var(--red); will-change: transform; opacity: 0; }
+.thread-tip.on { opacity: 1; }
+.thread-tip span { position: absolute; left: 16px; bottom: 16px; writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; color: var(--red); background: var(--ink); padding: 0.5rem 0.15rem; border-radius: 3px; opacity: 0; transition: opacity 0.3s; }
+.thread-tip.on span { opacity: 1; }
+.thread-tip.caught { background: var(--ink); }
+.thread-tip.caught span { color: var(--green); }
+
+/* ---------- ticker ---------- */
+.ticker { overflow: hidden; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 0.9rem 0; white-space: nowrap; }
+.ticker div { display: inline-flex; gap: 3rem; padding-right: 3rem; animation: tick 46s linear infinite; }
+.ticker span { color: var(--dim); }
+.ticker b { font-weight: 500; margin-left: 0.8rem; }
+@keyframes tick { to { transform: translateX(-50%); } }
+
+/* ---------- workbench ---------- */
+.wb-wrap { padding: clamp(3.5rem, 7vw, 6rem) var(--gutter) clamp(3rem, 6vw, 5rem); }
+.wb-intro { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 1.5rem 3rem; margin-bottom: 2.5rem; }
+.wb-intro h2 { font-size: clamp(2.2rem, 4.6vw, 4.2rem); max-width: 16ch; }
+.wb-intro p { max-width: 24em; color: var(--dim); }
+.workbench { border: 1px solid var(--line-strong); border-radius: 14px; overflow: hidden; background: #0b1610; }
+.wb-bar { display: flex; align-items: stretch; border-bottom: 1px solid var(--line); }
+.wb-tabs { display: flex; flex-wrap: wrap; flex: 1; }
+.wb-tab {
+  font-family: var(--mono); font-size: 0.68rem; letter-spacing: 0.02em;
+  background: none; color: var(--mute); border: 0; border-right: 1px solid var(--line);
+  padding: 1.1rem 1.3rem; cursor: pointer; display: flex; align-items: center; gap: 0.65rem;
+  transition: color 0.2s, background 0.2s;
+}
+.wb-tab::before { content: ""; width: 0.55rem; height: 0.55rem; border-radius: 50%; border: 1px solid currentColor; transition: background 0.2s; }
+.wb-tab code { font-size: 1em; opacity: 0.6; }
+.wb-tab:hover { color: var(--fg); }
+.wb-tab[aria-selected="true"] { color: var(--ink); background: var(--green); }
+.wb-tab[aria-selected="true"]::before { background: var(--ink); border-color: var(--ink); }
+.wb-status { font-family: var(--mono); font-size: 0.68rem; display: flex; align-items: center; padding: 0 1.3rem; color: var(--mute); white-space: nowrap; }
+.wb-status[data-tone="red"] { color: var(--bad); }
+.wb-status[data-tone="green"] { color: var(--ok); }
+.wb-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.wb-pane { padding: 1.4rem 1.5rem 1.5rem; min-width: 0; display: flex; flex-direction: column; }
+.wb-pane + .wb-pane { border-left: 1px solid var(--line); }
+.pane-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.3rem 1rem; font-family: var(--mono); font-size: 0.66rem; color: var(--mute); padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+.pane-file { color: var(--fg); }
+.code-box { margin: 1.1rem 0; font-size: 0.74rem; line-height: 1.85; overflow-x: auto; flex: 1; }
+.cl { display: block; padding: 0 0.7rem; white-space: pre; color: var(--dim); min-height: 1.85em; animation: line-in 0.5s var(--ease) both; }
+.cl:nth-child(2) { animation-delay: 40ms; } .cl:nth-child(3) { animation-delay: 80ms; } .cl:nth-child(4) { animation-delay: 120ms; } .cl:nth-child(5) { animation-delay: 160ms; } .cl:nth-child(6) { animation-delay: 200ms; }
+@keyframes line-in { from { opacity: 0; transform: translateX(-10px); } }
+.cl-dim { color: var(--mute); }
+.cl-del { color: var(--bad); background: rgba(255, 59, 47, 0.13); }
+.cl-add { color: var(--ok); background: rgba(31, 208, 124, 0.11); }
+.cl-hi { color: var(--fg); box-shadow: inset 2px 0 0 var(--green); }
+.wb-callout { border-top: 1px solid var(--line); padding-top: 1.1rem; font-size: 0.98rem; line-height: 1.45; color: var(--dim); }
+.wb-callout strong { color: var(--fg); font-weight: 600; }
+.wb-cmd { margin: 0 0 0.5rem; font-size: 0.7rem; line-height: 1.7; color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb-cmd::before { content: "$ "; color: var(--mute); }
+.v-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.75rem 0; border-top: 1px solid var(--line); transition: background 0.3s, padding 0.3s var(--ease); }
+.v-row.is-alert { box-shadow: inset 3px 0 0 var(--red); padding-left: 0.9rem; background: rgba(255, 59, 47, 0.1); }
+.v-id { display: block; font-family: var(--mono); font-size: 0.7rem; color: var(--fg); overflow-wrap: anywhere; }
+.v-kind { display: block; font-size: 0.85rem; color: var(--mute); margin-top: 0.15rem; }
+.badge { font-family: var(--mono); font-size: 0.64rem; letter-spacing: 0.04em; display: inline-flex; align-items: center; gap: 0.5rem; white-space: nowrap; color: var(--mute); }
+.badge::before { content: ""; width: 0.55rem; height: 0.55rem; border-radius: 50%; background: currentColor; flex: none; }
+.badge[data-state="ok"] { color: var(--ok); }
+.badge[data-state="bad"] { color: var(--bad); }
+.badge[data-state="wait"]::before { background: none; border: 1px solid currentColor; animation: pulse 0.7s ease-in-out infinite alternate; }
+@keyframes pulse { to { transform: scale(1.6); opacity: 0.3; } }
+.wb-metrics { display: grid; grid-template-columns: 1fr 1fr auto; gap: 1rem; align-items: end; margin: 0; padding: 1.2rem 0; border-top: 1px solid var(--line-strong); }
+.wb-metrics dl { margin: 0; }
+.wb-metrics dt { font-family: var(--mono); font-size: 0.64rem; color: var(--mute); }
+.wb-metrics dd { margin: 0.2rem 0 0; font-family: var(--display); font-size: 2.3rem; line-height: 1; }
+.m-exit { text-align: right; }
+.m-exit dd { font-size: 4.6rem; line-height: 0.8; transition: color 0.3s; }
+.m-exit[data-tone="red"] dd { color: var(--red); }
+.m-exit[data-tone="green"] dd { color: var(--green); }
+.wb-toggle {
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: 100%;
+  background: none; color: var(--fg); border: 1px solid var(--line-strong); border-radius: 999px;
+  padding: 0.85rem 0.9rem 0.85rem 1.3rem; cursor: pointer; text-align: left; font-family: var(--sans); font-size: 0.98rem;
+  transition: background 0.25s;
+}
+.wb-toggle:hover { background: var(--tint); }
+.switch { flex: none; width: 2.9rem; height: 1.6rem; border-radius: 999px; border: 1px solid var(--line-strong); position: relative; transition: background 0.3s; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: calc(1.6rem - 8px); height: calc(1.6rem - 8px); border-radius: 50%; background: var(--mute); transition: transform 0.4s var(--ease), background 0.3s; }
+.wb-toggle[aria-pressed="true"] .switch { background: var(--green); border-color: var(--green); }
+.wb-toggle[aria-pressed="true"] .switch::after { transform: translateX(1.3rem); background: var(--ink); }
+.wb-toggle[data-alert-active="true"] .switch { background: var(--red); border-color: var(--red); }
+.copy-btn { font-family: var(--mono); font-size: 0.64rem; background: none; color: var(--mute); border: 1px solid var(--line); border-radius: 999px; padding: 0.5em 1em; cursor: pointer; flex: none; transition: color 0.2s, border-color 0.2s; }
+.copy-btn:hover { color: var(--fg); border-color: var(--line-strong); }
+.copy-btn[data-copied="true"] { color: var(--ok); border-color: var(--ok); }
+
+.signals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 2.5rem; margin-top: 3.5rem; }
+.signal { border-top: 1px solid var(--line-strong); padding-top: 1rem; }
+.signal strong { display: block; font-family: var(--display); font-weight: 400; font-size: 1.3rem; line-height: 1.1; margin-bottom: 0.5rem; }
+.signal span { color: var(--mute); font-size: 0.98rem; }
+
+/* ---------- platform rows ---------- */
+.head { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 2rem 4rem; align-items: end; }
+.head .lead { margin: 0; }
+.rows { margin-top: clamp(3rem, 6vw, 5rem); }
+.row {
+  position: relative;
+  display: grid; grid-template-columns: 12rem minmax(0, 1.1fr) minmax(0, 1fr); gap: 1.25rem 2.5rem;
+  padding: 2rem 0 2.3rem; transition: padding 0.5s var(--ease), background 0.4s;
+}
+.row::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px; background: var(--line-strong); transform-origin: left; }
+.js .row::before { transform: scaleX(0); transition: transform 1.2s var(--ease); }
+.js .row.in::before { transform: scaleX(1); }
+.row:hover { padding-left: 1.2rem; padding-right: 1.2rem; background: var(--tint); }
+.row .cmd { color: var(--fg); }
+.row .cmd span { display: block; color: var(--mute); margin-bottom: 0.3rem; }
+.row h3 { margin-bottom: 0.7rem; }
+.row p { color: var(--dim); font-size: 1.02rem; max-width: 31em; }
+.mini { font-family: var(--mono); font-size: 0.66rem; line-height: 1.6; align-self: start; }
+.mini div { display: flex; justify-content: space-between; gap: 1rem; padding: 0.5rem 0; border-top: 1px dashed var(--line); color: var(--mute); }
+.mini div:first-child { border-top: 0; padding-top: 0.2rem; }
+.mini span:last-child { white-space: nowrap; }
+.t-white { color: var(--fg); } .t-red { color: var(--bad); } .t-green { color: var(--ok); } .t-amber { color: var(--warn); } .t-blue { color: var(--fg); }
+.row-wide { grid-template-columns: 12rem minmax(0, 1fr); }
+.pipe { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2rem; margin-top: 1.8rem; }
+.pipe > div { border-top: 1px dashed var(--line-strong); padding-top: 0.9rem; }
+.pipe strong { display: block; font-weight: 600; margin: 0.4rem 0 0.3rem; }
+.pipe p { font-size: 0.98rem; }
+
+/* ---------- the shift ---------- */
+.versus { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: clamp(3rem, 6vw, 5rem); border: 1px solid var(--line-strong); border-radius: 14px; overflow: hidden; }
+.versus > div { padding: clamp(1.5rem, 3vw, 2.75rem); }
+.versus .measured { background: var(--ink); color: var(--paper); --fg: var(--paper); --dim: #c9d3cb; --mute: #7f8f85; --line: rgba(241, 244, 238, 0.16); --ok: var(--green); --bad: #ff6a5f; }
+.versus h3 { margin: 0.6rem 0 1.4rem; }
+.versus .mini { margin-bottom: 1.4rem; }
+.ticks { list-style: none; margin: 0; padding: 0; }
+.ticks li { position: relative; padding: 0.7rem 0 0.7rem 1.6rem; border-top: 1px solid var(--line); color: var(--dim); font-size: 1.02rem; }
+.ticks li::before { content: ""; position: absolute; left: 0; top: 1.15em; width: 0.55rem; height: 0.55rem; border-radius: 50%; border: 1px solid var(--mute); }
+.measured .ticks li::before { background: var(--green); border-color: var(--green); }
+
+/* ---------- outcomes ---------- */
+.outcomes { display: flex; min-height: min(78vh, 44rem); }
+.outcome { flex: 1; min-width: 0; padding: clamp(1.5rem, 3vw, 3rem); display: flex; flex-direction: column; justify-content: space-between; color: var(--ink); transition: flex 0.8s var(--ease); position: relative; overflow: hidden; }
+.outcome:hover { flex: 1.55; }
+.o-accept { background: var(--green); } .o-reject { background: var(--red); } .o-undet { background: var(--amber); }
+.outcome h3 { font-size: clamp(2.4rem, 5.4vw, 5.5rem); line-height: 0.9; letter-spacing: -0.02em; }
+.outcome p { max-width: 22em; margin-top: 1.2rem; font-size: 1.05rem; }
+.outcome .mono { color: var(--ink); }
+.stamp {
+  align-self: flex-start; font-family: var(--mono); font-size: 0.8rem; letter-spacing: 0.08em;
+  border: 2px solid var(--ink); border-radius: 6px; padding: 0.7rem 1rem; transform: rotate(-7deg);
+}
+.js .stamp { opacity: 0; transform: rotate(-22deg) scale(2.6); }
+.js .in .stamp { opacity: 1; transform: rotate(-7deg) scale(1); transition: transform 0.38s cubic-bezier(0.3, 1.6, 0.5, 1), opacity 0.12s; transition-delay: calc(0.35s + var(--d, 0) * 0.22s); }
+
+/* ---------- ML rigs ---------- */
+.rigs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2.5rem clamp(2rem, 5vw, 5rem); margin-top: clamp(3rem, 6vw, 5rem); }
+.rig-head { display: flex; align-items: end; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+.rig-head .mono b { display: block; color: var(--fg); font-weight: 400; }
+.rig-num { font-family: var(--display); font-size: clamp(2.6rem, 5vw, 4.6rem); line-height: 0.85; white-space: nowrap; }
+.rig { position: relative; height: 15rem; border-bottom: 1px solid var(--line-strong); display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); }
+.rig .weave { position: absolute; left: 0; right: 0; top: 8.2rem; height: 1px; background: var(--fg); }
+.rig.sparse .weave { background: repeating-linear-gradient(90deg, var(--fg) 0 6px, transparent 6px 22px); }
+.rig.dense .weave { height: 31px; background: repeating-linear-gradient(180deg, var(--fg) 0 1px, transparent 1px 5px); }
+.rig i { justify-self: center; width: clamp(7px, 1vw, 12px); height: clamp(7px, 1vw, 12px); background: var(--fg); margin-top: -1rem; opacity: 0; }
+.rig.in i { animation: fall-caught 0.9s cubic-bezier(0.5, 0, 0.9, 0.6) both; animation-delay: calc(0.3s + var(--i) * 85ms); }
+.rig.in i.esc { animation-name: fall-escape; animation-duration: 1.25s; }
+@keyframes fall-caught {
+  0% { transform: translateY(0); opacity: 0; } 12% { opacity: 1; }
+  72% { transform: translateY(8.7rem); } 84% { transform: translateY(8.3rem); }
+  100% { transform: translateY(8.5rem); opacity: 1; }
+}
+@keyframes fall-escape {
+  0% { transform: translateY(0); opacity: 0; background: var(--fg); } 10% { opacity: 1; }
+  55% { background: var(--fg); } 62% { background: var(--red); }
+  100% { transform: translateY(15.3rem); opacity: 1; background: var(--red); }
+}
+.regimes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2.5rem clamp(2rem, 5vw, 5rem); margin-top: 3.5rem; }
+.regimes table { width: 100%; border-collapse: collapse; }
+.regimes caption { text-align: left; padding-bottom: 0.9rem; }
+.regimes td { padding: 0.7rem 0; border-top: 1px solid var(--line); vertical-align: middle; }
+.regimes td:first-child { font-family: var(--mono); font-size: 0.7rem; width: 48%; }
+.regimes td:last-child { text-align: right; font-family: var(--display); font-size: 1.5rem; width: 2.5rem; }
+.meter { display: block; height: 6px; background: var(--fg); transform-origin: left; }
+.js .meter { transform: scaleX(0); transition: transform 1.2s var(--ease); transition-delay: calc(0.2s + var(--d, 0) * 0.12s); }
+.js .in .meter { transform: scaleX(1); }
+.regimes p { color: var(--dim); max-width: 30em; }
+.regimes p + p { margin-top: 1rem; }
+
+/* ---------- who and limits ---------- */
+.trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.5rem; margin-top: clamp(3rem, 6vw, 5rem); }
+.trio > div { border-top: 1px solid var(--line-strong); padding-top: 1.1rem; }
+.trio h3 { margin: 0.9rem 0 0.7rem; }
+.trio p { color: var(--dim); font-size: 1.02rem; }
+.limits { margin-top: clamp(3rem, 6vw, 5rem); }
+.limit { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 1rem 3rem; padding: 1.6rem 0; border-top: 1px solid var(--line-strong); align-items: baseline; }
+.limit p { color: var(--dim); max-width: 36em; }
+
+/* ---------- quickstart ---------- */
+.cmds { margin-top: 3rem; }
+.cmd-card { display: grid; grid-template-columns: 17rem minmax(0, 1fr) auto; gap: 0.8rem 2rem; align-items: center; padding: 1.05rem 0; border-top: 1px solid var(--line); transition: padding 0.4s var(--ease), background 0.3s; }
+.cmd-card:hover { background: var(--tint); padding-left: 1rem; padding-right: 1rem; }
+.cmd-card small { color: var(--dim); font-size: 0.98rem; }
+.cmd-card > code { font-size: 0.7rem; line-height: 1.7; color: var(--fg); overflow-wrap: anywhere; }
+.cmd-card > code::before { content: "$ "; color: var(--mute); }
+.note { margin-top: 1.5rem; color: var(--mute); font-size: 0.98rem; }
+
+/* ---------- closing ---------- */
+.closing { padding: clamp(5rem, 14vw, 12rem) var(--gutter) 2rem; }
+.closing h2 { font-size: clamp(3rem, 9.5vw, 10rem); max-width: 11ch; line-height: 0.88; }
+.closing .lead { color: var(--ink); }
+.catch { position: absolute; right: 0; width: calc(var(--gutter) + 6rem); height: 31px; background: repeating-linear-gradient(180deg, var(--ink) 0 1px, transparent 1px 5px); }
+.foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.8rem 2rem; margin-top: clamp(4rem, 9vw, 8rem); padding-top: 1.3rem; border-top: 1px solid var(--ink); color: var(--ink); }
+.foot div { display: flex; gap: 2rem; }
+.foot a { text-decoration: none; }
+.foot a:hover { text-decoration: underline; }
+
+@media (max-width: 62rem) {
+  .nav ul { display: none; }
+  .hero { justify-content: flex-start; padding-bottom: 26rem; }
+  .hero-copy { max-width: none; }
+  .hero-hint { display: none; }
+  .thread-tip span { display: none; }
+  .wb-body { grid-template-columns: minmax(0, 1fr); }
+  .wb-pane + .wb-pane { border-left: 0; border-top: 1px solid var(--line); }
+  .wb-status { display: none; }
+  .signals { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem 2.5rem; }
+  .head, .row, .row-wide, .pipe, .versus, .rigs, .regimes, .trio, .limit { grid-template-columns: minmax(0, 1fr); }
+  .row:hover, .cmd-card:hover { padding-left: 0; padding-right: 0; background: none; }
+  .outcomes { flex-direction: column; min-height: 0; }
+  .outcome { gap: 3rem; }
+  .outcome:hover { flex: 1; }
+  .cmd-card { grid-template-columns: minmax(0, 1fr) auto; }
+  .cmd-card small { grid-column: 1 / -1; }
+}
+@media (max-width: 36rem) {
+  body { font-size: 1.02rem; }
+  .signals { grid-template-columns: minmax(0, 1fr); }
+  .wb-tab { flex: 1 1 50%; border-bottom: 1px solid var(--line); }
+  .wb-wrap { padding-left: 0.9rem; padding-right: 1.6rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .js [data-rv], .js h2[data-rv], .js h1[data-rv] { opacity: 1; transform: none; clip-path: none; transition: none; }
+  .js .row::before, .js .meter { transform: none; transition: none; }
+  .js .stamp { opacity: 1; transform: rotate(-7deg); transition: none; }
+  .ticker div, .cl, .badge[data-state="wait"]::before { animation: none; }
+  .rig i { opacity: 1; transform: translateY(8.5rem); animation: none !important; }
+  .rig i.esc { transform: translateY(15.3rem); background: var(--red); }
+  .btn, .row, .cmd-card, .outcome { transition: none; }
+}
+</style>
+</head>
+<body>
+
+<div class="page">
+
+<header class="nav band-green">
+  <a class="brand" href="#top">Scribe</a>
+  <ul class="mono">
+    <li><a href="#workbench">Workbench</a></li>
+    <li><a href="#platform">Platform</a></li>
+    <li><a href="#outcomes">Outcomes</a></li>
+    <li><a href="#ml">ML workloads</a></li>
+    <li><a href="#trust">Limits</a></li>
+    <li><a href="#start">Quickstart</a></li>
+    <li><a href="book/">Book</a></li>
+    <li><a href="https://github.com/LucidSamuel/scribe">GitHub</a></li>
+  </ul>
+</header>
+
+<main id="top">
+
+<section class="band band-green hero" id="hero">
+  <canvas id="net" aria-hidden="true"></canvas>
+  <p class="mono hero-hint" id="net-hint">Four planted bugs fall onto a test suite. Watch the fourth.</p>
+  <div class="hero-copy">
+    <p class="mono ci"><i aria-hidden="true"></i>cargo test: 4 passed; 0 failed</p>
+    <h1 data-rv>Don't trust green CI. Prove your checks can fail.</h1>
+    <p class="hero-sub" data-rv style="--d:3">
+      AI agents and CI pipelines produce more green checkmarks than ever, with no evidence that those checks could catch a real bug.
+      <strong>Scribe</strong> grades tests, formal proofs, and protocol invariants against planted bugs and an independent Lean 4 kernel replay.
+    </p>
+    <div class="hero-actions" data-rv style="--d:5">
+      <a class="btn" href="#start">Run the examples</a>
+      <button class="btn btn-line" id="weave" type="button" aria-pressed="false">Weave in the missing test</button>
+    </div>
+  </div>
+</section>
+
+<section class="band band-ink" id="workbench" aria-label="Interactive Scribe verification workbench">
+  <div class="wb-wrap">
+    <div class="wb-intro">
+      <h2 data-rv>Where the fourth one went.</h2>
+      <p data-rv style="--d:2">Four real runs from the repository. Each has one switch that changes the verdict. Flip it and watch the exit code.</p>
+    </div>
+    <div class="workbench" data-rv>
+      <div class="wb-bar">
+        <div class="wb-tabs" role="tablist" aria-label="Select verification domain">
+          <button class="wb-tab" role="tab" aria-selected="true" data-demo="cargo">Rust crypto <code>cargo</code></button>
+          <button class="wb-tab" role="tab" aria-selected="false" data-demo="foundry">Solidity DeFi <code>foundry</code></button>
+          <button class="wb-tab" role="tab" aria-selected="false" data-demo="claim">Lean 4 replay <code>claim</code></button>
+          <button class="wb-tab" role="tab" aria-selected="false" data-demo="judge">ZK circuits <code>judge</code></button>
+        </div>
+        <div class="wb-status" id="wb-status" data-tone="red">ESCAPE ALARM · EXIT 2</div>
+      </div>
+      <div class="wb-body">
+        <div class="wb-pane">
+          <div class="pane-head">
+            <span class="pane-file" id="pane-file">examples/cargo-ots/src/lib.rs</span>
+            <span id="pane-tag">Planted semantic bug</span>
+          </div>
+          <pre class="code-box" id="code-box"></pre>
+          <div class="wb-callout" id="wb-note"></div>
+        </div>
+        <div class="wb-pane">
+          <pre class="wb-cmd" id="wb-cmd"></pre>
+          <div class="verdict-list" id="verdict-list"></div>
+          <div class="wb-metrics" aria-live="polite">
+            <dl><dt id="m-a-label">Bugs caught</dt><dd id="m-a">3 / 4</dd></dl>
+            <dl><dt id="m-b-label">Safe controls</dt><dd id="m-b">2 / 2</dd></dl>
+            <dl class="m-exit" id="m-exit" data-tone="red"><dt>Exit</dt><dd id="m-code">2</dd></dl>
+          </div>
+          <button class="wb-toggle" id="wb-toggle" type="button" aria-pressed="false">
+            <span id="toggle-text"></span>
+            <span class="switch" aria-hidden="true"></span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="signals">
+      <div class="signal" data-rv style="--d:0">
+        <strong>Honest at compile time</strong>
+        <span><code>Verdict::new()</code> refuses a bare <code>Accept</code> without a discrimination status.</span>
+      </div>
+      <div class="signal" data-rv style="--d:1">
+        <strong>A second kernel</strong>
+        <span>Another Lean process replays the local <code>.olean</code> closure and checks axioms.</span>
+      </div>
+      <div class="signal" data-rv style="--d:2">
+        <strong>Fail-closed</strong>
+        <span>Build errors, timeouts and zero-test runs always land in <code>Undetermined</code>.</span>
+      </div>
+      <div class="signal" data-rv style="--d:3">
+        <strong>A CI contract</strong>
+        <span>Stable <code>0 / 1 / 2 / 3</code> exit codes and static HTML evidence reports.</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="ticker mono" aria-hidden="true"><div id="ticker"></div></div>
+</section>
+
+<section class="band" id="platform">
+  <div class="wrap">
+    <div class="head">
+      <h2 data-rv>One verdict engine. Every high-stakes stack.</h2>
+      <p class="lead" data-rv style="--d:2">Scribe puts mutation calibration, formal proof auditing and adversarial circuit proving behind one strict evidence contract.</p>
+    </div>
+
+    <div class="rows">
+      <article class="row" data-rv>
+        <p class="mono cmd"><span>Test calibration</span>scribe cargo<br>scribe foundry</p>
+        <div>
+          <h3>Catch bugs your green tests miss</h3>
+          <p>Wraps existing Rust (<code>cargo test</code>) and Foundry (<code>forge test</code>) suites in isolated staging runs, plants cryptographic and vault mutants, and exits with code <code>2</code> whenever a bug slips past a green suite.</p>
+        </div>
+        <div class="mini">
+          <div><span class="t-white">harmful-drop-pk-seed-binding</span><span class="t-red">ESCAPE ALARM</span></div>
+          <div><span class="t-white">harmful-ceil-rounding-redeem</span><span class="t-red">ESCAPE ALARM</span></div>
+          <div><span>compile error / 0 tests run</span><span class="t-amber">UNDETERMINED</span></div>
+        </div>
+      </article>
+
+      <article class="row" data-rv>
+        <p class="mono cmd"><span>Formal proof supply chain</span>scribe claim verify<br>scribe claim coverage</p>
+        <div>
+          <h3>Lean 4 claim receipts</h3>
+          <p>Verify theorem statements and replay proofs in a trusted external Lean project without editing its source files. Lake may generate <code>.lake/</code> and <code>lake-manifest.json</code>.</p>
+        </div>
+        <div class="mini">
+          <div><span class="t-white">Lean.Environment.replay</span><span class="t-green">VERIFIED</span></div>
+          <div><span>SHA-256 pre/post lock</span><span class="t-green">MATCH</span></div>
+          <div><span>propext, Classical.choice, Quot.sound</span><span class="t-blue">ALLOWED</span></div>
+        </div>
+      </article>
+
+      <article class="row" data-rv>
+        <p class="mono cmd"><span>AI proposes, kernel decides</span>scribe judge<br>scribe refute</p>
+        <div>
+          <h3>Adversarial ZK circuit verification</h3>
+          <p>Extracts Rust and TOML arithmetic circuits into <code>circuit-ir</code>, audits specifications for dropped hypotheses and vacuity at build time, and sets an AI prover against an adversarial refuter. Only the Lean kernel can accept either one.</p>
+        </div>
+        <div class="mini">
+          <div><span>#audit_uses · #audit_falsifiable</span><span class="t-blue">SPEC AUDITED</span></div>
+          <div><span class="t-white">RangeCheck (p &gt; 256)</span><span class="t-green">SOUND · EXIT 0</span></div>
+          <div><span class="t-white">RangeCheck (ZMod 251)</span><span class="t-red">REFUTED · EXIT 2</span></div>
+        </div>
+      </article>
+
+      <article class="row" data-rv>
+        <p class="mono cmd"><span>Protocol invariants</span>scribe butterfly</p>
+        <div>
+          <h3>Lean-checked exploit traces</h3>
+          <p>Searches mutated economic rules in compact models of a Solana vault, an ERC-4626 vault and a trading system, and emits Lean-checked counterexample traces with a static HTML report.</p>
+        </div>
+        <div class="mini">
+          <div><span class="t-white">solana-vault · duplicate_account</span><span class="t-red">CHECKED EXPLOIT</span></div>
+          <div><span class="t-white">evm-erc4626 · inflate_share_mint</span><span class="t-red">CHECKED EXPLOIT</span></div>
+          <div><span class="t-white">baseline conservation theorem</span><span class="t-green">PROVEN IN LEAN</span></div>
+        </div>
+      </article>
+
+      <article class="row" data-rv>
+        <p class="mono cmd"><span>Experimental evidence</span>scribe evidence verify</p>
+        <div>
+          <h3>Recalculate a recorded measurement</h3>
+          <p>Checks a data-only experiment package: file digests, inputs, and the arithmetic that a declared result depends on. It also lists what it did not check, such as where the input came from.</p>
+        </div>
+        <div class="mini">
+          <div><span class="t-white">16 × 30 ms, declared 480 ms</span><span class="t-green">ACCEPT</span></div>
+          <div><span class="t-white">16 × 30 ms, declared 481 ms</span><span class="t-red">REJECT</span></div>
+          <div><span>missing input measurement</span><span class="t-amber">UNDETERMINED</span></div>
+        </div>
+      </article>
+
+      <article class="row row-wide" data-rv>
+        <p class="mono cmd"><span>scribe-core</span>Rust trait SDK</p>
+        <div>
+          <h3>A domain-blind core you can extend</h3>
+          <p>Implement <code>Claim</code> and <code>Oracle</code> for a check and supply a versioned <code>Corpus</code> of safe and broken variants. Scribe measures how often the check can tell them apart.</p>
+          <div class="pipe">
+            <div>
+              <span class="mono">Target</span>
+              <strong>Code, circuits and proofs</strong>
+              <p>Rust crates, Foundry vaults, external Lake projects, <code>circuit-ir</code>, or a custom <code>Oracle&lt;C&gt;</code>.</p>
+            </div>
+            <div>
+              <span class="mono">Type-enforced core</span>
+              <strong><code>Verdict(Outcome, Discrimination)</code></strong>
+              <p>Compile-fail tests forbid a bare <code>Accept</code>. Every verdict carries its calibration score or an explicit <code>Unmeasured</code> status.</p>
+            </div>
+            <div>
+              <span class="mono">Output</span>
+              <strong>Receipts, reports and CI gates</strong>
+              <p>SHA-256 sealed receipts, independent kernel replay, and deterministic exit codes.</p>
+            </div>
+          </div>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="why">
+  <div class="wrap" style="padding-top:0">
+    <div class="head">
+      <h2 data-rv>Generating code got cheap. Trust is the bottleneck.</h2>
+      <p class="lead" data-rv style="--d:2">When coding agents write both the implementation and the tests, or quietly relax an assertion to turn CI green, a passing build no longer shows that the code is safe.</p>
+    </div>
+    <div class="versus" data-rv>
+      <div>
+        <span class="mono">Unmeasured</span>
+        <h3>CI and point-in-time audits</h3>
+        <div class="mini">
+          <div><span class="t-white">$ cargo test</span><span class="t-green">4 passed; 0 failed</span></div>
+          <div><span>pk_seed removed from hash</span><span class="t-red">SILENTLY PASSED</span></div>
+        </div>
+        <ul class="ticks">
+          <li>A green checkmark hides tests that never assert the security invariant.</li>
+          <li>An audit report describes one commit and goes stale at the next merge.</li>
+          <li>A proof that compiles can hide <code>sorry</code>, extra axioms, or hypotheses that never hold.</li>
+          <li>An agent can weaken a test without triggering any alarm.</li>
+        </ul>
+      </div>
+      <div class="measured">
+        <span class="mono">Measured</span>
+        <h3>Scribe evidence</h3>
+        <div class="mini">
+          <div><span class="t-white">$ scribe cargo calibrate</span><span class="t-red">EXIT 2 · ESCAPE</span></div>
+          <div><span class="t-white">Verdict discrimination</span><span class="t-green">3/4 caught · 1 alarm</span></div>
+        </div>
+        <ul class="ticks">
+          <li>Every verdict shows the measured catch rate or flags that none exists.</li>
+          <li>Claim receipts are bound to file digests and can be replayed on every commit.</li>
+          <li>A second Lean kernel process replays declarations and audits transitive axioms.</li>
+          <li>A model may propose proofs or patches. The kernel and the calibrated corpus decide.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="outcomes">
+  <div class="wrap" style="padding-top:0;padding-bottom:clamp(2.5rem,5vw,4rem)">
+    <div class="head">
+      <h2 data-rv>Three outcomes. No silent fourth.</h2>
+      <p class="lead" data-rv style="--d:2">A broken build, a timeout, or an empty test run is never rounded up to a pass or counted as a caught bug.</p>
+    </div>
+  </div>
+  <div class="outcomes" data-rv>
+    <div class="outcome o-accept" style="--d:0">
+      <span class="stamp">EXIT 0</span>
+      <div>
+        <h3>Accept</h3>
+        <p>The check ran to completion and verified the subject. A test suite must execute at least one test with zero failures.</p>
+      </div>
+    </div>
+    <div class="outcome o-reject" style="--d:1">
+      <span class="stamp">EXIT 2</span>
+      <div>
+        <h3>Reject</h3>
+        <p>A concrete failure was found: a failing test, a kernel-checked counterexample, or a planted bug that passed a green suite.</p>
+      </div>
+    </div>
+    <div class="outcome o-undet" style="--d:2">
+      <span class="stamp">EXIT 1 / 3</span>
+      <div>
+        <h3>Undeter&shy;mined</h3>
+        <p>No answer was reached. Compile errors, missing tools, timeouts, exhausted budgets and zero-test runs always land here.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band band-ink" id="ml">
+  <div class="wrap">
+    <div class="head">
+      <h2 data-rv>A conventional check missed 13 of 16 planted kernel bugs.</h2>
+      <p class="lead" data-rv style="--d:2">Scribe asks the same question of ML training kernels. It plants 16 defects across four kernel families, then counts which ones a check can see. A check built on unit-normal inputs and a loose tolerance sees three.</p>
+    </div>
+
+    <div class="rigs">
+      <div>
+        <div class="rig-head">
+          <p class="mono"><b>Conventional check</b>randn inputs, allclose at 1e-2</p>
+          <p class="rig-num"><span data-count="3">3</span> / 16</p>
+        </div>
+        <div class="rig sparse" data-rv data-caught="5,7,9"><span class="weave"></span></div>
+      </div>
+      <div>
+        <div class="rig-head">
+          <p class="mono"><b>Calibrated check</b>seven input regimes, fp64 reference</p>
+          <p class="rig-num"><span data-count="16">16</span> / 16</p>
+        </div>
+        <div class="rig dense" data-rv data-caught="all"><span class="weave"></span></div>
+      </div>
+    </div>
+
+    <div class="regimes" data-rv>
+      <table>
+        <caption class="mono">Input regime that first caught each of the 13 escapes</caption>
+        <tr><td>tail_boundary_shape</td><td><span class="meter" style="width:100%;--d:0"></span></td><td>6</td></tr>
+        <tr><td>subnormal_and_zero_block</td><td><span class="meter" style="width:50%;--d:1"></span></td><td>3</td></tr>
+        <tr><td>outlier_channel_spike</td><td><span class="meter" style="width:33.3%;--d:2"></span></td><td>2</td></tr>
+        <tr><td>standard_normal, tighter tolerance</td><td><span class="meter" style="width:33.3%;--d:3"></span></td><td>2</td></tr>
+      </table>
+      <div>
+        <p>Both checks accept all four safe controls. Eleven of the thirteen escapes are caught by an input shape or value range that random sampling does not produce, such as a tensor whose length is not a multiple of the tile size.</p>
+        <p>These results come from a software model of the kernels and one fixed set of planted defects. No GPU kernel is executed. The scheduler savings that the same command reports are modeled from assigned costs, not measured.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="buyers">
+  <div class="wrap">
+    <h2 data-rv>For teams where a silent pass is existential.</h2>
+    <div class="trio">
+      <div data-rv style="--d:0">
+        <span class="mono">Protocols and cryptography</span>
+        <h3>Calibration on every pull request</h3>
+        <p>Guard Rust cryptography libraries, Foundry ERC-4626 contracts and Solana vault models against test blind spots as the code changes.</p>
+      </div>
+      <div data-rv style="--d:1">
+        <span class="mono">Auditors and formal teams</span>
+        <h3>Replayable audit receipts</h3>
+        <p>Deliver Lean claim packages bound to file digests, with static HTML evidence reports that a client verifies with one command.</p>
+      </div>
+      <div data-rv style="--d:2">
+        <span class="mono">AI engineering pipelines</span>
+        <h3>ML workload validation</h3>
+        <p>Compare checks on 16 planted defects and four safe variants in a software simulation. Triage evaluates three predefined repair attempts per defect.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="trust">
+  <div class="wrap" style="padding-top:0">
+    <div class="head">
+      <h2 data-rv>What a verdict does not prove.</h2>
+      <p class="lead" data-rv style="--d:2">Every Scribe result states its boundary. These are the things each workflow still takes on trust.</p>
+    </div>
+    <div class="limits">
+      <div class="limit" data-rv>
+        <h3>Claim packages</h3>
+        <p>The Lean kernel checks theorem types and axiom dependencies. Whether a statement means what its author intends, and the external dependencies, remain yours to review.</p>
+      </div>
+      <div class="limit" data-rv>
+        <h3>Mutation calibration</h3>
+        <p>Bounded by the manifest. It finds blind spots for the planted bug classes, not for bugs nobody wrote down. Weak mutants give a weak calibration.</p>
+      </div>
+      <div class="limit" data-rv>
+        <h3>Circuits and state machines</h3>
+        <p>Trusts that the extracted circuit or compact protocol model matches what is deployed, and that the written specification matches intent.</p>
+      </div>
+      <div class="limit" data-rv>
+        <h3>Execution</h3>
+        <p>Lean elaboration, <code>cargo test</code> and <code>forge test</code> run project code. Use trusted projects, or a disposable environment with no credentials.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band band-ink" id="start">
+  <div class="wrap">
+    <div class="head">
+      <h2 data-rv>Run the examples locally.</h2>
+      <div data-rv style="--d:2">
+        <p class="lead">Use the published image for the offline demo. For the other commands, build the CLI from a checkout and run it from the repository root.</p>
+        <div class="hero-actions">
+          <a class="btn" href="https://github.com/LucidSamuel/scribe">View on GitHub</a>
+          <a class="btn btn-line" href="book/">Read the Scribe book</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="cmds" data-rv>
+      <div class="cmd-card">
+        <small>Offline demo in Docker, no API key</small>
+        <code>docker run --rm ghcr.io/lucidsamuel/scribe:latest scribe demo</code>
+        <button class="copy-btn" type="button" data-copy="docker run --rm ghcr.io/lucidsamuel/scribe:latest scribe demo">Copy</button>
+      </div>
+      <div class="cmd-card">
+        <small>Rust calibration, exits 2 on the <code>pk_seed</code> escape</small>
+        <code>scribe cargo calibrate --project examples/cargo-ots --manifest examples/cargo-ots/mutants.json --offline</code>
+        <button class="copy-btn" type="button" data-copy="scribe cargo calibrate --project examples/cargo-ots --manifest examples/cargo-ots/mutants.json --offline">Copy</button>
+      </div>
+      <div class="cmd-card">
+        <small>Solidity calibration, exits 2 on the rounding escape</small>
+        <code>scribe foundry calibrate --project examples/foundry-erc4626 --manifest examples/foundry-erc4626/mutants.json</code>
+        <button class="copy-btn" type="button" data-copy="scribe foundry calibrate --project examples/foundry-erc4626 --manifest examples/foundry-erc4626/mutants.json">Copy</button>
+      </div>
+      <div class="cmd-card">
+        <small>Lean 4 kernel replay and axiom audit</small>
+        <code>scribe claim verify --package examples/claims/range-check-8bit.json --root . --lake-dir lean</code>
+        <button class="copy-btn" type="button" data-copy="scribe claim verify --package examples/claims/range-check-8bit.json --root . --lake-dir lean">Copy</button>
+      </div>
+      <div class="cmd-card">
+        <small>Coverage of four Lean declarations, and the remaining gaps</small>
+        <code>scribe claim coverage --package examples/claims/range-check-8bit.json --root . --lake-dir lean --format json</code>
+        <button class="copy-btn" type="button" data-copy="scribe claim coverage --package examples/claims/range-check-8bit.json --root . --lake-dir lean --format json">Copy</button>
+      </div>
+      <div class="cmd-card">
+        <small>Verify a serialized latency calculation</small>
+        <code>scribe evidence verify examples/evidence/latency --format json</code>
+        <button class="copy-btn" type="button" data-copy="scribe evidence verify examples/evidence/latency --format json">Copy</button>
+      </div>
+      <div class="cmd-card">
+        <small>ML kernel calibration in software</small>
+        <code>scribe workload calibrate</code>
+        <button class="copy-btn" type="button" data-copy="scribe workload calibrate">Copy</button>
+      </div>
+      <div class="cmd-card">
+        <small>ML triage with three predefined attempts</small>
+        <code>scribe workload triage --mutant flash-attn-missing-tail-mask</code>
+        <button class="copy-btn" type="button" data-copy="scribe workload triage --mutant flash-attn-missing-tail-mask">Copy</button>
+      </div>
+    </div>
+    <p class="note">The published image may lack the newest commands. A source build has all of them.</p>
+  </div>
+</section>
+
+</main>
+
+<footer class="band band-green closing">
+  <span class="catch" id="catch" aria-hidden="true"></span>
+  <h2 data-rv>A check that cannot fail tells you nothing.</h2>
+  <p class="lead" data-rv style="--d:2">Measure it, and green starts to mean something.</p>
+  <div class="foot mono">
+    <span>Scribe, MIT License. Verifiable security evidence in Rust and Lean 4.</span>
+    <div>
+      <a href="book/">Book</a>
+      <a href="https://github.com/LucidSamuel/scribe">GitHub</a>
+      <a href="https://github.com/LucidSamuel/scribe/blob/main/SECURITY.md">Security</a>
+    </div>
+  </div>
+</footer>
+
+<span class="thread" id="thread" aria-hidden="true"></span>
+<span class="thread-tip mono" id="thread-tip" aria-hidden="true"><span>harmful-drop-pk-seed-binding</span></span>
+
+</div>
+
+<script>
+(function () {
+  var DEMOS = {
+    cargo: {
+      file: 'examples/cargo-ots/src/lib.rs',
+      cmd: 'scribe cargo calibrate --project examples/cargo-ots --manifest examples/cargo-ots/mutants.json --offline',
+      mALabel: 'Bugs caught',
+      mBLabel: 'Safe controls',
+      mB: '2 / 2',
+      rows: [
+        { id: 'baseline', kind: 'Unmodified WOTS+C crate', state: 'ok', label: 'ACCEPTED' },
+        { id: 'safe-equivalent-sum-accumulator', kind: 'Harmless fold refactor', state: 'ok', label: 'ACCEPTED' },
+        { id: 'harmful-drop-wots-c-digit-sum-check', kind: 'Skips digit-sum invariant', state: 'ok', label: 'CAUGHT' },
+        { id: 'harmful-accept-trailing-sig-bytes', kind: 'Malleable trailing bytes', state: 'ok', label: 'CAUGHT' },
+        { id: 'harmful-drop-adrs-layer-domain-sep', kind: 'Zeroes ADRS layer byte', state: 'ok', label: 'CAUGHT' },
+        { id: 'harmful-drop-pk-seed-binding', kind: 'Drops pk_seed from hash F', state: 'bad', label: 'ESCAPED', toggle: true }
+      ],
+      toggleText: 'Add 1 test: verify signature fails under a different pk_seed',
+      before: {
+        tag: 'Planted semantic bug · passes cargo test green',
+        status: 'ESCAPE ALARM · EXIT 2', tone: 'red', code: '2', mA: '3 / 4',
+        rowState: 'bad', rowLabel: 'ESCAPED', alert: true,
+        codeLines: [
+          ['dim', '76  /// Tweakable chain hash F(pk_seed, adrs, x).'],
+          ['',    '78  pub fn tweak_f(pk_seed: &[u8; N], adrs: &Adrs, x: &[u8; N]) -> [u8; N] {'],
+          ['',    '79      let adrs_bytes = adrs.to_bytes();'],
+          ['del', '80 -    compress_160(0x01, pk_seed, &adrs_bytes, x)'],
+          ['add', '80 +    compress_160(0x01, &[0u8; N], &adrs_bytes, x)'],
+          ['',    '81  }']
+        ],
+        note: '<strong>Why green CI lied:</strong> All 4 unit tests pass because signer and verifier share the broken hash. Scribe plants the mutant, sees <code>cargo test</code> exit 0, and fires <strong>ESCAPE ALARM (exit 2)</strong>.'
+      },
+      after: {
+        tag: 'Fixed test suite · 4/4 bugs caught',
+        status: 'CALIBRATED · EXIT 0', tone: 'green', code: '0', mA: '4 / 4',
+        rowState: 'ok', rowLabel: 'CAUGHT', alert: false,
+        codeLines: [
+          ['dim', '// Added cross-key binding test in tests/ots.rs'],
+          ['add', '+ #[test] fn verify_rejects_different_pk_seed() {'],
+          ['add', '+     let sig = sign(&sk, &pk_seed_a, adrs, &digits).unwrap();'],
+          ['add', '+     assert!(!verify(&pk_a, &pk_seed_b, adrs, &digits, &sig));'],
+          ['add', '+ }']
+        ],
+        note: '<strong>Escape closed:</strong> With one cross-key test added, <code>harmful-drop-pk-seed-binding</code> is caught and Scribe exits <strong>0</strong>. Measured on a copy of <code>examples/cargo-ots</code>.'
+      }
+    },
+    foundry: {
+      file: 'examples/foundry-erc4626/src/SimpleVault.sol',
+      cmd: 'scribe foundry calibrate --project examples/foundry-erc4626',
+      mALabel: 'Bugs caught',
+      mBLabel: 'Safe controls',
+      mB: '2 / 2',
+      rows: [
+        { id: 'baseline', kind: 'Unmodified ERC-4626 vault', state: 'ok', label: 'ACCEPTED' },
+        { id: 'safe-equivalent-zero-guard', kind: 'assets > 0 -> assets >= 1', state: 'ok', label: 'ACCEPTED' },
+        { id: 'harmful-missing-share-burn', kind: 'Drops totalShares burn', state: 'ok', label: 'CAUGHT' },
+        { id: 'harmful-double-redeem-payout', kind: 'Credits 2x assetsOut', state: 'ok', label: 'CAUGHT' },
+        { id: 'harmful-inflated-initial-mint', kind: 'Mints 2x initial shares', state: 'ok', label: 'CAUGHT' },
+        { id: 'harmful-ceil-rounding-redeem', kind: 'Rounds up in user favor', state: 'bad', label: 'ESCAPED', toggle: true }
+      ],
+      toggleText: 'Add 1 test: redeem non-divisible shares after yield & assert floor rounding',
+      before: {
+        tag: 'Planted ERC-4626 rounding bug · passes forge test green',
+        status: 'ESCAPE ALARM · EXIT 2', tone: 'red', code: '2', mA: '3 / 4',
+        rowState: 'bad', rowLabel: 'ESCAPED', alert: true,
+        codeLines: [
+          ['',    '27  function convertToAssets(uint256 shares) public view returns (uint256) {'],
+          ['',    '28      require(totalShares > 0, "NO_SHARES");'],
+          ['del', '29 -    return (shares * totalAssets) / totalShares;'],
+          ['add', '29 +    return (shares * totalAssets + totalShares - 1) / totalShares;'],
+          ['',    '30  }']
+        ],
+        note: '<strong>Why green CI lied:</strong> Existing Foundry tests only exercise exact share/asset ratios, so rounding up in the redeemer\'s favor drains vault dust silently while <code>forge test</code> stays green.'
+      },
+      after: {
+        tag: 'Fixed Foundry suite · 4/4 bugs caught',
+        status: 'CALIBRATED · EXIT 0', tone: 'green', code: '0', mA: '4 / 4',
+        rowState: 'ok', rowLabel: 'CAUGHT', alert: false,
+        codeLines: [
+          ['dim', '// Added non-divisible share redemption test in test/SimpleVault.t.sol'],
+          ['add', '+ function test_redeem_rounds_down_against_user() public {'],
+          ['add', '+     vault.donate(1); // totalAssets=101, totalShares=100'],
+          ['add', '+     assertEq(vault.convertToAssets(1), 1); // floor(101/100) == 1'],
+          ['add', '+ }']
+        ],
+        note: '<strong>Escape closed:</strong> One non-divisible redemption test catches the rounding drain and moves calibration to <strong>4/4 caught (exit 0)</strong>.'
+      }
+    },
+    claim: {
+      file: 'examples/claims/range-check-8bit.json',
+      cmd: 'scribe claim verify --package examples/claims/range-check-8bit.json --root . --lake-dir lean',
+      mALabel: 'Theorems replayed',
+      mBLabel: 'Axiom policy',
+      mB: 'Standard 3',
+      rows: [
+        { id: 'artifact-sha256-pre-post', kind: 'Pre/post file integrity lock', state: 'ok', label: 'LOCKED' },
+        { id: 'range_check_existential_iff_val_lt', kind: 'Lean.Environment.replay', state: 'ok', label: 'VERIFIED' },
+        { id: 'range_check_8bit_val_lt_without_prime_bound', kind: 'Lean.Environment.replay', state: 'ok', label: 'VERIFIED' },
+        { id: 'range_check_8bit_canonical', kind: 'Type binding + axiom audit', state: 'ok', label: 'VERIFIED', toggle: true },
+        { id: 'range_check_zmod251_noncanonical_witness', kind: 'Lean.Environment.replay', state: 'ok', label: 'VERIFIED' }
+      ],
+      toggleText: 'Simulate tampered proof: sneak custom axiom or weaken theorem type',
+      before: {
+        tag: 'Independent Lean 4.30 kernel replay · no source edits required',
+        status: 'SEALED RECEIPT · EXIT 0', tone: 'green', code: '0', mA: '4 / 4',
+        rowState: 'ok', rowLabel: 'VERIFIED', alert: false,
+        codeLines: [
+          ['dim', '-- Independent probe checks exact proposition & transitive axioms'],
+          ['hi',  'theorem range_check_8bit_canonical (p : Nat) [Fact p.Prime] (hp : p > 256) :'],
+          ['',    '    ZMod.val x < 256 /\\ forall i : Fin 8, bits i = canonical_bit x i'],
+          ['dim', '-- Lean.Environment.replay: OK'],
+          ['add', '-- Transitive axioms: [propext, Classical.choice, Quot.sound]']
+        ],
+        note: '<strong>Proof replay:</strong> Scribe builds an isolated probe, replays local <code>.olean</code>s in a second Lean kernel process, confirms only the 3 standard axioms are used, and seals SHA-256 digests.'
+      },
+      after: {
+        tag: 'Tampered proof detected · receipt blocked',
+        status: 'REJECTED · EXIT 3', tone: 'red', code: '3', mA: '3 / 4',
+        rowState: 'bad', rowLabel: 'REJECTED', alert: true,
+        codeLines: [
+          ['dim', '-- Author sneaks custom axiom so `lake build` still exits 0'],
+          ['del', 'axiom trust_me_range_bound : forall x, ZMod.val x < 256'],
+          ['del', 'theorem range_check_8bit_canonical := trust_me_range_bound'],
+          ['',    ''],
+          ['del', 'ERR: disallowed transitive axiom `trust_me_range_bound`']
+        ],
+        note: '<strong>Blocked before receipt:</strong> Even though <code>lake build</code> compiles green, Scribe\'s independent probe and transitive axiom check reject the proof with <strong>exit code 3</strong>.'
+      }
+    },
+    judge: {
+      file: 'examples/range-check/gadget.toml',
+      cmd: 'scribe judge --gadget examples/range-check/gadget.toml',
+      mALabel: 'Audit gates',
+      mBLabel: 'Authority',
+      mB: 'Lean Kernel',
+      rows: [
+        { id: '#audit_uses / #audit_requires', kind: 'No dropped hypotheses', state: 'ok', label: 'PASSED' },
+        { id: '#audit_falsifiable', kind: 'Spec is non-vacuous', state: 'ok', label: 'PASSED' },
+        { id: '#audit_satisfiable', kind: 'Valid witness exists', state: 'ok', label: 'PASSED' },
+        { id: 'verdict · prime bound check', kind: 'Prover vs. Refuter loop', state: 'ok', label: 'SOUND', toggle: true }
+      ],
+      toggleText: 'Drop p > 256 prime bound (test ZMod 251) -> trigger adversarial refuter',
+      before: {
+        tag: 'AI proposes proof · Lean 4 kernel certifies soundness',
+        status: 'SOUND · EXIT 0', tone: 'green', code: '0', mA: '3 / 3',
+        rowState: 'ok', rowLabel: 'SOUND', alert: false,
+        codeLines: [
+          ['dim', '# Dual-sided ZK circuit verdict (p > 256)'],
+          ['hi',  'constraints: 8 boolean bits + sum(bits[i] * 2^i) == x'],
+          ['add', 'prover  -> Lean 4 kernel accepted canonical decomposition proof'],
+          ['add', 'evidence -> lean/ZkGadgets/Evidence/RangeCheck.lean (bound)']
+        ],
+        note: '<strong>AI proposes, kernel decides:</strong> A language model can search for proofs with best-of-<em>n</em> sampling, but a hallucination costs only a build. Only the Lean 4 kernel can emit <strong>SOUND (exit 0)</strong>.'
+      },
+      after: {
+        tag: 'Under-constrained prime · kernel-checked counterexample found',
+        status: 'UNSOUND · EXIT 2', tone: 'red', code: '2', mA: '3 / 3',
+        rowState: 'bad', rowLabel: 'UNSOUND', alert: true,
+        codeLines: [
+          ['dim', '# Adversarial refuter at p = 251 (wraparound mod 251)'],
+          ['del', 'bits = [1, 1, 0, 1, 1, 1, 1, 1]   # 251 == 0 (mod 251)!'],
+          ['del', 'satisfies all 9 constraints, yet bits != canonical_le_bits(0)'],
+          ['del', 'refuter -> Lean 4 kernel verified counterexample (EXIT 2)']
+        ],
+        note: '<strong>Real bug proven:</strong> Without <code>p &gt; 256</code>, the refuter exhibits a kernel-checked witness in <code>ZMod 251</code> that satisfies every constraint while violating canonical bit decomposition.'
+      }
+    }
+  };
+
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.wb-tab'));
+  var statusEl = document.getElementById('wb-status');
+  var fileEl = document.getElementById('pane-file');
+  var tagEl = document.getElementById('pane-tag');
+  var codeBox = document.getElementById('code-box');
+  var noteEl = document.getElementById('wb-note');
+  var cmdEl = document.getElementById('wb-cmd');
+  var listEl = document.getElementById('verdict-list');
+  var mALabel = document.getElementById('m-a-label');
+  var mBLabel = document.getElementById('m-b-label');
+  var mA = document.getElementById('m-a');
+  var mB = document.getElementById('m-b');
+  var mExit = document.getElementById('m-exit');
+  var mCode = document.getElementById('m-code');
+  var toggleBtn = document.getElementById('wb-toggle');
+  var toggleText = document.getElementById('toggle-text');
+
+  var activeKey = 'cargo';
+  var toggled = false;
+  var timers = [];
+  var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function clearTimers() {
+    while (timers.length) clearTimeout(timers.pop());
+  }
+
+  function renderCode(lines) {
+    codeBox.innerHTML = '';
+    lines.forEach(function (pair) {
+      var span = document.createElement('span');
+      span.className = pair[0] ? ('cl cl-' + pair[0]) : 'cl';
+      span.textContent = pair[1];
+      codeBox.appendChild(span);
+    });
+  }
+
+  function applyState() {
+    var d = DEMOS[activeKey];
+    var s = toggled ? d.after : d.before;
+    tagEl.textContent = s.tag;
+    statusEl.textContent = s.status;
+    statusEl.dataset.tone = s.tone;
+    mA.textContent = s.mA;
+    mCode.textContent = s.code;
+    mExit.dataset.tone = s.tone;
+    renderCode(s.codeLines);
+    noteEl.innerHTML = s.note;
+
+    toggleBtn.setAttribute('aria-pressed', toggled ? 'true' : 'false');
+    toggleBtn.dataset.alertActive = (toggled && s.tone === 'red') ? 'true' : 'false';
+
+    var row = document.getElementById('v-toggle-row');
+    var badge = document.getElementById('v-toggle-badge');
+    if (row && badge) {
+      row.classList.toggle('is-alert', s.alert);
+      badge.dataset.state = s.rowState;
+      badge.textContent = s.rowLabel;
+    }
+  }
+
+  function renderDemo(key, animate) {
+    clearTimers();
+    activeKey = key;
+    toggled = false;
+    var d = DEMOS[key];
+
+    tabs.forEach(function (t) {
+      t.setAttribute('aria-selected', t.dataset.demo === key ? 'true' : 'false');
+    });
+
+    fileEl.textContent = d.file;
+    cmdEl.textContent = d.cmd;
+    mALabel.textContent = d.mALabel;
+    mBLabel.textContent = d.mBLabel;
+    mB.textContent = d.mB;
+    toggleText.textContent = d.toggleText;
+
+    listEl.innerHTML = '';
+    var badges = [];
+    d.rows.forEach(function (r) {
+      var row = document.createElement('div');
+      row.className = 'v-row';
+      if (r.toggle) row.id = 'v-toggle-row';
+      var left = document.createElement('div');
+      var idEl = document.createElement('span');
+      idEl.className = 'v-id';
+      idEl.textContent = r.id;
+      var kindEl = document.createElement('span');
+      kindEl.className = 'v-kind';
+      kindEl.textContent = r.kind;
+      left.appendChild(idEl);
+      left.appendChild(kindEl);
+
+      var b = document.createElement('span');
+      b.className = 'badge';
+      if (r.toggle) b.id = 'v-toggle-badge';
+      b.dataset.finalState = r.state;
+      b.dataset.finalLabel = r.label;
+      b.textContent = r.label;
+      row.appendChild(left);
+      row.appendChild(b);
+      listEl.appendChild(row);
+      badges.push(b);
+    });
+
+    renderCode(d.before.codeLines);
+    noteEl.innerHTML = d.before.note;
+    tagEl.textContent = d.before.tag;
+
+    if (reduced || !animate) {
+      badges.forEach(function (b) { b.dataset.state = b.dataset.finalState; });
+      applyState();
+      return;
+    }
+
+    badges.forEach(function (b) {
+      b.dataset.state = 'wait';
+      b.textContent = 'RUNNING';
+    });
+    mA.textContent = '…';
+    mCode.textContent = '…';
+    statusEl.textContent = 'EVALUATING…';
+    statusEl.dataset.tone = '';
+    toggleBtn.setAttribute('aria-pressed', 'false');
+    toggleBtn.dataset.alertActive = 'false';
+
+    badges.forEach(function (b, idx) {
+      var id = setTimeout(function () {
+        b.dataset.state = b.dataset.finalState;
+        b.textContent = b.dataset.finalLabel;
+        if (idx === badges.length - 1) applyState();
+      }, 180 + idx * 140);
+      timers.push(id);
+    });
+  }
+
+  tabs.forEach(function (t) {
+    t.addEventListener('click', function () {
+      if (t.dataset.demo !== activeKey) renderDemo(t.dataset.demo, true);
+    });
+  });
+
+  toggleBtn.addEventListener('click', function () {
+    clearTimers();
+    toggled = !toggled;
+    Array.prototype.slice.call(document.querySelectorAll('#verdict-list .badge')).forEach(function (b) {
+      b.dataset.state = b.dataset.finalState;
+      b.textContent = b.dataset.finalLabel;
+    });
+    applyState();
+  });
+
+  Array.prototype.slice.call(document.querySelectorAll('.copy-btn')).forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var txt = btn.dataset.copy;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).catch(function () {});
+      }
+      btn.textContent = 'Copied';
+      btn.dataset.copied = 'true';
+      setTimeout(function () {
+        btn.textContent = 'Copy';
+        btn.dataset.copied = 'false';
+      }, 1500);
+    });
+  });
+
+  renderDemo('cargo', true);
+})();
+</script>
+
+<script>
+(function () {
+  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var $ = function (id) { return document.getElementById(id); };
+
+  /* ---- reveal on scroll ---- */
+  var targets = document.querySelectorAll('[data-rv]');
+  if ('IntersectionObserver' in window && !reduce) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        e.target.classList.add('in');
+        io.unobserve(e.target);
+      });
+    }, { threshold: 0.18, rootMargin: '0px 0px -6% 0px' });
+    // A heading starts fully clipped, which an observer reads as not visible,
+    // so headings are revealed when their container arrives instead.
+    var heads = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        Array.prototype.forEach.call(e.target.children, function (c) {
+          if (/^H[12]$/.test(c.tagName)) c.classList.add('in');
+        });
+        heads.unobserve(e.target);
+      });
+    }, { threshold: 0, rootMargin: '0px 0px -14% 0px' });
+    Array.prototype.forEach.call(targets, function (t) {
+      if (/^H[12]$/.test(t.tagName)) heads.observe(t.parentElement); else io.observe(t);
+    });
+  } else {
+    Array.prototype.forEach.call(targets, function (t) { t.classList.add('in'); });
+  }
+
+  /* ---- ticker of real verdict lines ---- */
+  var LINES = [
+    ['harmful-drop-pk-seed-binding', 'ESCAPED', 'bad'], ['harmful-accept-trailing-sig-bytes', 'CAUGHT', 'ok'],
+    ['harmful-ceil-rounding-redeem', 'ESCAPED', 'bad'], ['range_check_8bit_canonical', 'VERIFIED', 'ok'],
+    ['compile error', 'UNDETERMINED', 'warn'], ['fp8-gemm-zero-block-nan', 'CAUGHT', 'ok'],
+    ['RangeCheck over ZMod 251', 'REFUTED', 'bad'], ['zero tests executed', 'UNDETERMINED', 'warn'],
+    ['flash-attn-missing-tail-mask', 'CAUGHT', 'ok'], ['16 x 30 ms declared 481 ms', 'REJECT', 'bad']
+  ];
+  var tk = $('ticker');
+  if (tk) {
+    var html = LINES.map(function (l) {
+      return '<span>' + l[0] + '<b style="color:var(--' + l[2] + ')">' + l[1] + '</b></span>';
+    }).join('');
+    tk.innerHTML = html + html;
+  }
+
+  /* ---- ML rigs: sixteen drops per check ---- */
+  Array.prototype.forEach.call(document.querySelectorAll('.rig'), function (rig) {
+    var caught = rig.dataset.caught === 'all' ? null : rig.dataset.caught.split(',').map(Number);
+    for (var i = 0; i < 16; i++) {
+      var d = document.createElement('i');
+      d.style.setProperty('--i', i);
+      if (caught && caught.indexOf(i) < 0) d.className = 'esc';
+      rig.appendChild(d);
+    }
+  });
+
+  /* ---- the escape thread: a red line the page drags down as you scroll ---- */
+  var page = document.querySelector('.page'), hero = $('hero'), thread = $('thread'), tip = $('thread-tip'), catchEl = $('catch');
+  var tTop = 0, tLen = 1;
+  function layoutThread() {
+    var pr = page.getBoundingClientRect();
+    tTop = hero.getBoundingClientRect().bottom - pr.top;
+    var cr = catchEl.getBoundingClientRect();
+    tLen = Math.max(1, cr.top - pr.top + 2 - tTop);
+    thread.style.top = tTop + 'px';
+    thread.style.height = tLen + 'px';
+    tip.style.top = (tTop - 6) + 'px';
+  }
+  function drawThread() {
+    var y = window.scrollY + window.innerHeight * 0.62 - (page.getBoundingClientRect().top + window.scrollY) - tTop;
+    var h = reduce ? tLen : Math.max(0, Math.min(tLen, y));
+    thread.style.transform = 'scaleY(' + (h / tLen) + ')';
+    tip.style.transform = 'translateY(' + h + 'px)';
+    tip.classList.toggle('on', h > 4);
+    var done = h >= tLen - 1;
+    if (done !== tip.classList.contains('caught')) {
+      tip.classList.toggle('caught', done);
+      tip.firstChild.textContent = done ? 'caught' : 'harmful-drop-pk-seed-binding';
+    }
+  }
+  var ticking = false;
+  function onScroll() { if (ticking) return; ticking = true; requestAnimationFrame(function () { ticking = false; drawThread(); }); }
+  layoutThread(); drawThread();
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', function () { layoutThread(); drawThread(); });
+  window.addEventListener('load', function () { layoutThread(); drawThread(); });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { layoutThread(); drawThread(); });
+  if ('ResizeObserver' in window) new ResizeObserver(function () { layoutThread(); drawThread(); }).observe(page);
+
+  /* ---- hero: four planted bugs fall onto a four-test net ---- */
+  var cv = $('net'), weaveBtn = $('weave'), hint = $('net-hint');
+  if (!cv || !cv.getContext) return;
+  var ctx = cv.getContext('2d');
+  var INK = '#08110c', RED = '#ff3b2f';
+  var IDS = ['drop-wots-c-digit-sum-check', 'accept-trailing-sig-bytes', 'drop-adrs-layer-domain-sep', 'drop-pk-seed-binding'];
+  var W = 0, H = 0, netY = 0, x0 = 0, gapX = 0, GAP = 30, xs = [];
+  var woven = false, weaveT = 0, t0 = 0, impacts = [], tokens = [], endAt = 0;
+
+  function size() {
+    var r = cv.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = r.width; H = r.height;
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    var wide = W >= 992;
+    gapX = thread.getBoundingClientRect().left + 1 - r.left;
+    if (!(gapX > 40 && gapX < W)) gapX = W - 30;
+    x0 = wide ? W * 0.56 : 0;
+    netY = wide ? H * 0.66 : H - 150;
+    var span = gapX - GAP - x0;
+    xs = [x0 + span * 0.2, x0 + span * 0.5, x0 + span * 0.8, gapX];
+  }
+  function reset(now) {
+    t0 = now; impacts = []; endAt = 0;
+    tokens = IDS.map(function (id, i) { return { id: id, x: xs[i], start: 0.7 + i * 1.15, y: -30, state: 'wait', last: i === 3 }; });
+  }
+  function sag(x, t) {
+    var d = 0;
+    for (var i = 0; i < impacts.length; i++) {
+      var m = impacts[i], dt = t - m.t, g = Math.exp(-Math.pow((x - m.x) / 70, 2));
+      d += g * (9 + 26 * Math.exp(-dt * 2.4) * Math.cos(dt * 10));
+    }
+    return d;
+  }
+  function inGap(x) { return Math.abs(x - gapX) < GAP; }
+  function draw(now) {
+    var t = (now - t0) / 1000;
+    ctx.clearRect(0, 0, W, H);
+    ctx.lineWidth = 1; ctx.strokeStyle = INK; ctx.fillStyle = INK;
+
+    // The net: four strands, one per test, with a hole where a test is missing.
+    var filled = woven ? Math.min(1, (now - weaveT) / 700) : 0;
+    for (var k = 0; k < 4; k++) {
+      ctx.beginPath();
+      var pen = false;
+      for (var x = x0; x <= W; x += 6) {
+        var hole = inGap(x) && !(filled > 0 && x < gapX - GAP + 2 * GAP * filled);
+        if (hole) { pen = false; continue; }
+        var y = netY + k * 8 + sag(x, t);
+        if (pen) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+        pen = true;
+      }
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 0.45;
+    ctx.beginPath();
+    for (var wx = x0 + 9; wx <= W; wx += 18) {
+      if (inGap(wx) && !(filled > 0 && wx < gapX - GAP + 2 * GAP * filled)) continue;
+      var sy = netY + sag(wx, t);
+      ctx.moveTo(wx, sy); ctx.lineTo(wx, sy + 24);
+    }
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    ctx.font = '500 10px "Martian Mono", ui-monospace, monospace';
+    if (!woven && W >= 992) {
+      ctx.textAlign = 'right';
+      ctx.fillText('missing test', gapX - GAP - 8, netY - 12);
+      ctx.beginPath(); ctx.moveTo(gapX - GAP - 4, netY - 15); ctx.lineTo(gapX - GAP + 6, netY - 4); ctx.stroke();
+    }
+
+    var g = 2 * (netY + 30) / 0.72, caught = 0, done = 0;
+    tokens.forEach(function (o) {
+      var dt = t - o.start;
+      if (dt < 0) return;
+      var escapes = o.last && !woven;
+      if (o.state === 'wait') o.state = 'fall';
+      if (o.state === 'fall') {
+        o.y = -30 + 0.5 * g * dt * dt;
+        if (!escapes && o.y >= netY - 7) { o.state = 'held'; impacts.push({ x: o.x, t: t }); }
+        if (escapes && o.y > H + 40) o.state = 'gone';
+      }
+      if (o.state === 'held') { o.y = netY - 7 + sag(o.x, t); caught++; done++; }
+      if (o.state === 'gone') done++;
+      var red = escapes && o.y > netY;
+      if (escapes && o.y > netY) {
+        ctx.strokeStyle = RED; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(o.x, netY); ctx.lineTo(o.x, Math.min(o.y, H)); ctx.stroke();
+        ctx.strokeStyle = INK; ctx.lineWidth = 1;
+      }
+      ctx.fillStyle = red ? RED : INK;
+      ctx.fillRect(o.x - 6, o.y - 6, 12, 12);
+      ctx.save();
+      ctx.translate(o.x + 4, Math.min(o.y, netY) - 16);
+      ctx.rotate(-Math.PI / 2);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = INK;
+      ctx.fillText(o.id, 0, 0);
+      ctx.restore();
+    });
+
+    if (done === tokens.length) {
+      if (!endAt) endAt = t;
+      ctx.textAlign = 'left'; ctx.fillStyle = INK;
+      ctx.font = '500 11px "Martian Mono", ui-monospace, monospace';
+      var msg = caught + ' of 4 planted bugs caught';
+      ctx.fillText(msg, x0 + 2, netY + 58);
+      ctx.fillStyle = caught === 4 ? INK : RED;
+      ctx.fillText(caught === 4 ? 'exit 0' : 'exit 2: escape alarm', x0 + 2, netY + 78);
+      if (!reduce && t - endAt > 3.6) reset(now);
+    }
+  }
+  function frame(now) { draw(now); requestAnimationFrame(frame); }
+  function setWoven(v) {
+    woven = v; weaveT = performance.now();
+    weaveBtn.setAttribute('aria-pressed', v ? 'true' : 'false');
+    weaveBtn.textContent = v ? 'Cut the test out again' : 'Weave in the missing test';
+    if (hint) hint.textContent = v ? 'One more test, and the net has no hole. All four are caught.' : 'Four planted bugs fall onto a test suite. Watch the fourth.';
+    reset(performance.now());
+    if (reduce) { size(); draw(performance.now() + 9000); }
+  }
+  weaveBtn.addEventListener('click', function () { setWoven(!woven); });
+  cv.addEventListener('click', function (e) {
+    var r = cv.getBoundingClientRect();
+    if (Math.abs(e.clientX - r.left - gapX) < 60 && Math.abs(e.clientY - r.top - netY) < 70) setWoven(!woven);
+  });
+  window.addEventListener('resize', function () { size(); reset(performance.now()); });
+  size(); reset(performance.now());
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(size);
+  if (reduce) { t0 = performance.now() - 9000; draw(performance.now()); } else requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

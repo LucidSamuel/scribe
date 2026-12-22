@@ -8,7 +8,7 @@
  |___/\___|_|  |_|_.__/ \___|
 </pre>
 
-### calibrated assurance, specification auditing, kernel-replayed claim receipts, and checked mutation reports backed by Lean 4
+### verifiable security evidence backed by Lean 4 kernel replay, specification auditing, and mutation testing
 
 [![CI](https://img.shields.io/github/actions/workflow/status/LucidSamuel/scribe/ci.yml?branch=main&label=CI&logo=github)](https://github.com/LucidSamuel/scribe/actions/workflows/ci.yml)
 [![Docker](https://img.shields.io/github/actions/workflow/status/LucidSamuel/scribe/docker.yml?branch=main&label=Docker&logo=docker)](https://github.com/LucidSamuel/scribe/actions/workflows/docker.yml)
@@ -17,10 +17,12 @@
 [![Rust](https://img.shields.io/badge/Rust-stable-orange.svg?logo=rust)](https://www.rust-lang.org/)
 [![proofs: kernel-checked](https://img.shields.io/badge/proofs-kernel--checked-success.svg)](#proven-gadgets)
 
+[The Scribe Book](book/src/introduction.md) ·
 [Getting Started](#getting-started) ·
 [Usage](#usage) ·
 [Proven Gadgets](#proven-gadgets) ·
 [Architecture](docs/architecture.md) ·
+[Roadmap](ROADMAP.md) ·
 [Security](SECURITY.md)
 
 </div>
@@ -29,18 +31,21 @@
 
 ## Background
 
-Zero-knowledge circuits are notoriously hard to get right: a single under-constrained gate is a soundness bug that no amount of testing reliably catches. **scribe** turns the soundness of a ZK gadget into a theorem and proves it using a large language model to *write* the proof and the **Lean 4 kernel** to *check* it.
+Cryptographic libraries, post-quantum signature schemes, zero-knowledge circuits, and smart contracts share two recurring verification gaps: **green tests that never exercise subtle security invariants**, and **green formal proofs that hide axioms, `sorry`, or vacuous specifications**. **scribe** produces **verifiable security evidence** backed by the **Lean 4 kernel** and **mutation-measured discrimination corpora** (`scribe-core`).
 
-- **Kernel-checked evidence.** Scribe's bundled claim proofs use [`#audit_axioms`](lean/ZkGadgets/Audit.lean) to check transitive dependencies against `{propext, Classical.choice, Quot.sound}`. Claim packages also bind the declaration to the exact proposition and replay the local kernel declarations. See the [security guide](SECURITY.md) for the execution boundary.
-- **Specs audited, not just proofs.** A kernel-checked proof of a meaningless statement proves nothing, so a dual-sided **verdict engine** probes the statements themselves at build time: `#audit_uses` / `#audit_requires` (C1) flag decorative or dropped hypotheses — written into a Lean file they fail the build; in the record/cache pipeline, *dropped* hypotheses are caught structurally by the kernel-checked binding probe (the statement regenerated from the IR carries every constraint hypothesis and must match definitionally), while `#audit_uses` runs as a reported, non-gating probe for *decorative* ones; `#audit_falsifiable` (C2) requires a kernel-checked refutation of the conclusion at a finite-model instantiation, killing vacuously-true specs; `#audit_satisfiable` (C3) requires a witness satisfying every constraint, killing impossible-antecedent specs. C2/C3 witnesses show that the tested constraints can hold and the conclusion can fail; C1 reports hypothesis use, which does not establish logical necessity or fidelity to the intended specification. `scribe refute` (C4) completes the dual side: an adversarial LLM loop attacks the spec itself, hunting for a kernel-checked counterexample — a checked counterexample refutes the precise claim, while surviving a bounded search remains inconclusive.
-- **Automated.** An LLM drives a closed feedback loop, edit the proof, compile, read the errors (or structured LSP goal states), repeat until the kernel accepts or the budget runs out.
-- **Real circuits.** `frontend-ragu` extracts Ragu constraints and checks its counts against the host framework; the resulting circuit claims can use the same verdict path as TOML inputs.
+- **Kernel-replayed claim receipts (`scribe claim`).** Check claims in trusted Lean 4 projects without editing their source files, bind declarations to exact propositions, and independently replay the local `.olean` closure through `Lean.Environment.replay` against `{propext, Classical.choice, Quot.sound}`. See the [security guide](SECURITY.md) and [The Scribe Book](book/src/guide/claims.md).
+- **Experimental evidence (`scribe evidence verify`).** Recalculate a reported value from declared inputs and identify claims the evidence leaves open. [Replay the E02-R4 example](docs/evidence.md) to see four proofs pass alongside a missed latency target.
+- **ML workload validation (`scribe workload`).** Compare numerical checks on simulated kernels and review predefined repair attempts.
+- **Test-suite mutation calibration (`scribe cargo`, `scribe foundry`).** Wrap a Rust (`cargo test`) or Solidity (`forge test`) test suite as a `scribe_core::Oracle`, plant cryptographic/semantic mutants and safe controls, fail closed on compile errors or zero-test runs (`Undetermined`), and fire an **`ESCAPE ALARM`** (exit `2`) when a harmful bug passes green.
+- **Specs audited, not just proofs.** A kernel-checked proof of a meaningless statement proves nothing, so a dual-sided **verdict engine** probes statements at build time: `#audit_uses` / `#audit_requires` (C1) flag decorative or dropped hypotheses; `#audit_falsifiable` (C2) requires a kernel-checked finite-model refutation of the conclusion; `#audit_satisfiable` (C3) requires a witness satisfying every constraint; `scribe refute` (C4) runs an adversarial LLM loop hunting for a kernel-checked counterexample.
+- **Checked state-machine witnesses (`scribe butterfly`).** Search typed protocol rule variants (Resource, Solana Vault, Ethereum ERC-4626) and emit Lean-checked counterexample traces and universal conservation theorems.
+- **Real ZK circuits (`scribe check`, `scribe judge`).** `frontend-toml` and `frontend-rust` extract constraints into `circuit-ir` for Lean proof/refutation loops with `#audit_axioms` enforcement.
 
 ## How It Works
 
 scribe's core represents claims, acceptance oracles, and versioned positive/negative corpora. Every verdict includes its discrimination status. The circuit path is:
 
-1. **`frontend-toml` / `frontend-ragu`** extract constraints into **`circuit-ir`**.
+1. **`frontend-toml` / `frontend-rust`** extract constraints into **`circuit-ir`**.
 2. **`lean-emit`** emits proof or refutation scaffolds with audit gates.
 3. **`proof-pilot`** runs the bounded proof-editing loop; **`oracle-lean`** reports a proof, a counterexample, or an undetermined result.
 4. **`scribe-cli`** exposes the workflow, artifact binding, cache and corpus commands.
@@ -49,7 +54,11 @@ A second adapter, **`oracle-differential`**, measures finite MSM comparisons; th
 
 ## Getting Started
 
-### Docker (fastest)
+Use a **source build from this checkout** for the commands in this guide.
+Published containers reflect their build revision and can lack newer commands
+such as Cargo calibration, coverage and experimental evidence verification.
+
+### Docker demo
 
 The published image bundles the Rust binaries, the Lean toolchain, and pre-cached Mathlib oleans. The offline demo needs no model credentials.
 
@@ -76,12 +85,15 @@ Use the [blank environment template](.env.example) for local Docker runs. The [s
 # Rust workspace
 cargo check --locked --workspace
 cargo test --locked --workspace
+cargo build --locked -p scribe-cli
+export PATH="$PWD/target/debug:$PATH"
 
 # Lean proofs
 curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh   # install elan (mac/linux)
 cd lean
 lake exe cache get      # fetch pre-built Mathlib oleans
-lake build              # should exit 0 with no warnings — every gadget proof is complete
+lake build
+cd ..
 ```
 
 > [!TIP]
@@ -163,21 +175,55 @@ scribe demo --live --backend claude  # full LLM proof loop on a fresh scaffold
 
 ### `scribe claim`
 
-Seal claim metadata and artifact hashes, or bind declared statements to Lean
-theorems, replay the local `.olean` closure through `Lean.Environment.replay`,
-and check their actual transitive axioms:
+Seal claim metadata and artifact hashes, refresh hashes with `claim sync`, or bind
+declared statements to Lean theorems, replay the local `.olean` closure through
+`Lean.Environment.replay`, and check their actual transitive axioms. Works on
+Scribe's `lean/` workspace and on **external Lean 4 projects** (pass
+`--lean-src-dir` if the project uses `srcDir`):
 
 ```sh
+scribe claim sync --package claim.json --root . --write
 scribe claim verify --package examples/claims/poseidon-sbox.json --root . --lake-dir lean
-scribe claim verify --package examples/claims/range-check-8bit.json --root . --lake-dir lean
-scribe claim verify --package examples/claims/orchard-model.json --root . --lake-dir lean
-scribe claim verify --package examples/claims/orchard-accounting.json --root . --lake-dir lean
+scribe claim coverage --package examples/claims/range-check-8bit.json --root . --lake-dir lean --format json
 ```
 
-The Orchard examples check the pinned hash model, a baseline degree bound and
-ledger arithmetic. They do not certify a collision attack or its success rate.
-Run verification only on trusted local Lean projects. See
-[claim packages](docs/claim-packages.md) for the receipt's scope and limitations.
+Run verification only on trusted local Lean projects. Lake may create or
+update `.lake/` and `lake-manifest.json`. The [coverage report](docs/claim-packages.md)
+lists the four checked range-check statements and identifies gaps between
+the proofs and deployed software.
+
+### `scribe evidence verify`
+
+Recalculate a latency claim from its input record. This example needs no
+Lean project. It checks whether 16 exchanges at 30 ms each total 480 ms.
+
+```sh
+scribe evidence verify examples/evidence/latency --format json
+```
+
+Omit `--format json` for text. Exit codes are 0 for accepted, 1 for
+undetermined, 2 for rejected and 3 for errors. See
+[experimental evidence](docs/evidence.md) for the package format and scope.
+To explore how formal guarantees differ from observations during a retry,
+follow the [reservation example](docs/reservation.md).
+
+### `scribe cargo calibrate`
+
+Wrap an existing Rust (`cargo test`) test suite as a mutation-calibrated
+`scribe_core::Oracle`, run cryptographic and semantic mutants from `mutants.json`,
+flag escaped harmful mutants with exit code `2` (`ESCAPE ALARM`), and emit a
+self-contained `report.html`:
+
+```sh
+cargo run -p scribe-cli -- cargo calibrate \
+  --project examples/cargo-ots \
+  --manifest examples/cargo-ots/mutants.json \
+  --offline \
+  --output /tmp/scribe-cargo-calibration
+```
+
+See [Cargo calibration](docs/cargo-calibration.md) for fail-closed classification
+rules and the bundled WOTS+C / domain-separated hash-based OTS escape-alarm example.
 
 ### `scribe butterfly`
 
@@ -214,11 +260,11 @@ and the bundled ERC-4626 escape-alarm example.
 
 ### `scribe workload`
 
-Calibrate ML training kernel validation (`RMSNorm`, tiled online softmax /
-FlashAttention, block-scaled FP8 GEMM, distributed grad-clip) against 20
-planted numerical/compiler defects and safe controls, benchmark tiered
-fingerprint scheduling & non-parametric statistical performance checks, and run
-the delta-debugging + anti-reward-hacking triage loop:
+Run an offline simulation of four kernel families with 16 planted defects
+and four safe controls. The scheduler models savings using assigned costs,
+known labels, a seeded cache and early cancellation. Performance samples
+are synthetic. Triage shrinks a failure and evaluates three predefined
+attempts.
 
 ```sh
 cargo run -p scribe-cli -- workload calibrate --output /tmp/scribe-workload-cal
@@ -333,23 +379,24 @@ Tags include `latest` for the default branch, `sha-<commit>` for published revis
 ## Project Structure
 
 ```
-crates/            verdict core, frontends, oracles, proof loop and CLI
+book/              The Scribe Book (mdBook source: guides, architecture, deep dives)
+crates/            verdict core, claim sealing, Cargo, Foundry, ML and Lean oracles, butterfly, proof-pilot and CLI
 lean/ZkGadgets/    checked gadget proofs, audit commands and corpus artifacts
 corpus/            versioned circuit and MSM discrimination evidence
 benchmark/         suite manifests and recorded evaluation results
-examples/          circuit IR / extraction + specification inputs
-transcripts/       example proof-pilot sessions
+examples/          circuit IR, claim packages, experimental evidence, ML, Rust and Solidity fixtures
 prompts/           system prompts for proving and refutation
-docs/              architecture and v2.1 design records
+docs/              standalone reference notes and v2.1 design records
 ```
 
-The complete crate inventory is in [architecture.md](docs/architecture.md).
+The complete crate inventory is in [architecture.md](docs/architecture.md) and [The Scribe Book](book/src/implementation/crates.md).
 
 ## Documentation
 
+- [**The Scribe Book**](book/src/introduction.md) — user guide, verification architecture, and deep dives (`mdbook serve book`).
+- [**cargo-calibration.md**](docs/cargo-calibration.md) — Rust `cargo test` mutation calibration (`scribe cargo calibrate`).
+- [**claim-packages.md**](docs/claim-packages.md) — kernel-replayed claim packages on Scribe or external Lake repos.
 - [**architecture.md**](docs/architecture.md) — data flow, crate descriptions, how the pieces connect.
-- [**why.md**](docs/why.md) — motivation: why formally verify ZK circuits, and why an LLM loop.
-- [**poseidon-sbox transcript**](transcripts/poseidon-sbox.md) — a real session closing a proof in 2 iterations.
 
 ## Contributing
 

@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "claim_id": "reservation-at-most-once",
+  "source_revision": "ec8f69c64f3709af8a474d8eef4173e81582f573",
+  "toolchain": "leanprover/lean4:v4.30.0-rc2",
+  "parameters": {
+    "scope": "A single receiver and resource in one epoch. Baseline restart preserves spent and retired slots and retires outstanding reservations.",
+    "assumptions": "Atomic serialized transitions, stable identity, durable baseline storage. A changed retry requires a sender capable of producing different data.",
+    "limitations": "The rollback control checks a counterexample. Confidentiality, implementation correspondence and deployment remain open.",
+    "revision_scope": "The declared revision identifies the development base. The model is identified by its artifact digest."
+  },
+  "artifacts": {
+    "proof": {
+      "path": "lean/ZkGadgets/Butterfly/Reservation.lean",
+      "sha256": "761bad156da1495454c82ac1e0d81a09cda843c02c4fb47e0f71b859804dfa26"
+    },
+    "audit": {
+      "path": "lean/ZkGadgets/Audit.lean",
+      "sha256": "9a4e20f9f892909c2bac1a42cc23e71af0e54dc11ba777204c895087b649201e"
+    },
+    "toolchain": {
+      "path": "lean/lean-toolchain",
+      "sha256": "ce4c4e3d87434b9663f46de25ce34b48a0cf0d392e0a320a0787b4674a2d7b61"
+    },
+    "manifest": {
+      "path": "lean/lake-manifest.json",
+      "sha256": "d216a7ebbbfeda85e885d3b74f02d3116f22680df29493e59187c8ce58322946"
+    }
+  },
+  "propositions": [
+    {
+      "declaration": "Butterfly.Reservation.at_most_once",
+      "statement": "∀ (actions : List Butterfly.Reservation.Action), (Butterfly.Reservation.execute .baseline actions).accepted.length ≤ 1",
+      "artifact_id": "proof",
+      "trust": "kernel",
+      "axioms": [
+        "propext",
+        "Quot.sound"
+      ]
+    },
+    {
+      "declaration": "Butterfly.Reservation.fresh_progress",
+      "statement": "∀ (owner payload : Nat), (Butterfly.Reservation.execute .baseline [.restart, .reserve owner, .deliver owner payload]).accepted = [payload]",
+      "artifact_id": "proof",
+      "trust": "kernel",
+      "axioms": [
+        "propext"
+      ]
+    },
+    {
+      "declaration": "Butterfly.Reservation.observed_retry",
+      "statement": "Butterfly.Reservation.execute .baseline [.reserve 7, .deliver 7 11, .restart, .deliver 7 12] = ⟨.spent, [12, 11], [11]⟩",
+      "artifact_id": "proof",
+      "trust": "kernel",
+      "axioms": [
+        "propext"
+      ]
+    },
+    {
+      "declaration": "Butterfly.Reservation.rollback_control",
+      "statement": "let actions := [Butterfly.Reservation.Action.reserve 7, .deliver 7 11, .restart, .reserve 8, .deliver 8 12]; (Butterfly.Reservation.execute .baseline actions).accepted = [11] ∧ (Butterfly.Reservation.execute .restoreFresh actions).accepted = [12, 11]",
+      "artifact_id": "proof",
+      "trust": "kernel",
+      "axioms": [
+        "propext"
+      ]
+    }
+  ],
+  "heuristics": [],
+  "cost_ledger": []
+}

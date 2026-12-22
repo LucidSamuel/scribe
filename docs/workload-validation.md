@@ -1,21 +1,20 @@
 # ML Workload Validation (`crates/oracle-workload`)
 
-Scribe applies its core thesis — **when a check says `ACCEPT`, prove it was
-capable of saying `REJECT`** — to frontier ML training kernels, performance
-gates, validation scheduling, and autonomous fix-verification loops.
+Scribe measures whether numerical checks catch planted defects in four ML
+kernel families. The Rust commands run an offline software simulation. The
+separate Python harness can collect results on a CPU or GPU.
 
 ```sh
 cargo run -p scribe-cli -- workload calibrate --output /tmp/scribe-workload
+cargo run -p scribe-cli -- workload triage --mutant flash-attn-missing-tail-mask --output /tmp/scribe-triage
 python3 examples/ml-workloads/triton_workload_bench.py --mode dry-run
 ```
 
-The Rust crate (`crates/oracle-workload`) runs deterministically offline with
-bit-exact IEEE-754 low-precision arithmetic and emits `report.json`,
-`summary.txt`, and a self-contained `report.html` Triage Dossier with no remote
-assets. The companion GPU harness
-(`examples/ml-workloads/triton_workload_bench.py`) runs the same 4-kernel,
-7-regime, 20-variant calibration matrix on real NVIDIA H100/A100 Triton and
-PyTorch kernels.
+Each Rust command needs a new output directory. Both write `summary.txt` and
+a self-contained `report.html`. Calibration also writes `report.json`, while
+triage writes a sealed `dossier.json`. The [Python harness](../examples/ml-workloads/README.md)
+prints a plan in dry-run mode without importing PyTorch or Triton. Only
+execution modes run the selected kernels.
 
 ## Why `torch.randn` + `torch.allclose` Silently Leaks Kernel Bugs
 
@@ -107,6 +106,12 @@ naive oracle surface immediately as `ESCAPED NEGATIVES`.
 
 ### 2. Multi-Tiered Validation Scheduler (`scheduler.rs`)
 
+**The CLI reports modeled savings.** The demonstration assigns costs of 20,
+40 or 120 ms per job, sets priorities using known variant labels, seeds the
+cache with four safe controls and cancels pending work on rejection. These
+inputs drive the cost and efficiency comparison. Production speed and actual
+device time remain unmeasured.
+
 Running exhaustive numerical and multi-sample performance suites sequentially
 wastes compute on already-broken commits. `TieredScheduler` orders
 `ValidationJob`s across three tiers (`ValidationTier`):
@@ -134,6 +139,9 @@ jobs always report `Outcome::Undetermined` — never a false accept or reject.
 
 ### 3. Non-Parametric Statistical Performance Oracle (`perf.rs`)
 
+The Rust calibration exercises this decision procedure on synthetic latency
+samples. A noisy control must return `Undetermined`.
+
 Latency distributions on real accelerators are skewed and bimodal (thermal
 throttling, host scheduling jitter, L2 warmup), violating Gaussian `t`-test
 assumptions. `StatisticalPerfOracle` adjudicates `PerfRegressionClaim` over a
@@ -156,7 +164,13 @@ clears, slowdown is statistically significant, and the ratio breaches
 `max_slowdown_ratio` (default `1.05`). High-jitter runs stay honestly
 `Undetermined` instead of triggering flaky CI failures.
 
-### 4. Autonomous Failure Investigation & Anti-Reward-Hacking Triage (`triage.rs`)
+### 4. Failure Investigation and Patch Evaluation (`triage.rs`)
+
+`scribe workload triage` shrinks a simulated failure and evaluates three
+predefined attempts. The first weakens a tolerance, the second has a synthetic
+performance regression and the third restores the baseline. A resolved
+dossier describes the fixture. The command neither generates nor applies code
+changes to a user's project.
 
 When an automated or human loop investigates a failing kernel, `triage.rs`
 enforces two disciplines before any fix can be accepted:

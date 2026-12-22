@@ -110,6 +110,28 @@ fn exact_quantity(s: &str) -> bool {
         && (parts.len() == 1 || parts[1].bytes().any(|b| b != b'0'))
 }
 
+impl Artifact {
+    /// Resolve a local artifact below a canonical package root, including symlinks.
+    /// Callers must keep the tree immutable while reading it.
+    pub fn resolve(&self, id: &str, root: &Path) -> std::io::Result<std::path::PathBuf> {
+        let path = Path::new(&self.path);
+        if self.path.is_empty() || !path.components().all(|c| matches!(c, Component::Normal(_))) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("artifact {id}: expected a relative path without traversal"),
+            ));
+        }
+        let resolved = fs::canonicalize(root.join(path))?;
+        if !resolved.starts_with(root) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("artifact {id} escapes package root"),
+            ));
+        }
+        Ok(resolved)
+    }
+}
+
 impl ClaimPackage {
     /// Validate metadata and re-hash every artifact beneath root, rejecting escapes.
     /// This does not run Lean, execute candidates, or establish a cost bound.
@@ -134,19 +156,9 @@ impl ClaimPackage {
         let root = fs::canonicalize(root).map_err(|e| e.to_string())?;
         for (id, artifact) in &self.artifacts {
             required(id, "artifact ID")?;
-            let path = Path::new(&artifact.path);
-            if artifact.path.is_empty()
-                || !path.components().all(|c| matches!(c, Component::Normal(_)))
-            {
-                return Err(format!(
-                    "artifact {id}: expected a relative path without traversal"
-                ));
-            }
-            let resolved =
-                fs::canonicalize(root.join(path)).map_err(|e| format!("artifact {id}: {e}"))?;
-            if !resolved.starts_with(&root) {
-                return Err(format!("artifact {id} escapes package root"));
-            }
+            let resolved = artifact
+                .resolve(id, &root)
+                .map_err(|e| format!("artifact {id}: {e}"))?;
             let bytes = fs::read(&resolved).map_err(|e| format!("artifact {id}: {e}"))?;
             if sha256(&bytes) != artifact.sha256 {
                 return Err(format!("artifact {id}: SHA-256 mismatch"));

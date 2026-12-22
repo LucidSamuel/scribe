@@ -663,6 +663,9 @@ pub enum TriageStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TriageDossier {
     pub incident_id: String,
+    /// Omit for legacy dossiers so their original digest remains reproducible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
     pub kernel: KernelKind,
     pub initial_case: TestCase,
     pub minimal_repro: TestCase,
@@ -676,6 +679,8 @@ pub struct TriageDossier {
 #[derive(Serialize)]
 struct SealPayload<'a> {
     incident_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<&'a str>,
     kernel: KernelKind,
     initial_case: &'a TestCase,
     minimal_repro: &'a TestCase,
@@ -691,6 +696,7 @@ impl TriageDossier {
     pub fn compute_seal(&self) -> String {
         let payload = SealPayload {
             incident_id: &self.incident_id,
+            scope: self.scope.as_deref(),
             kernel: self.kernel,
             initial_case: &self.initial_case,
             minimal_repro: &self.minimal_repro,
@@ -836,6 +842,7 @@ impl TriageEngine {
 
         let mut dossier = TriageDossier {
             incident_id: incident_id.into(),
+            scope: None,
             kernel: initial_case.kind,
             initial_case,
             minimal_repro,

@@ -1,3 +1,5 @@
+> Historical design record. See the [current release plan](ROADMAP.md) for active work.
+
 # Scribe v2.1 Roadmap
 
 Status: not started (spec written 2026-08-18, re-architected same day). This file

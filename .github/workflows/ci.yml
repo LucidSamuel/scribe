@@ -73,27 +73,17 @@ jobs:
         run: |
           cargo build --locked -p scribe-cli
           python3 scripts/test-claim-verification.py
-      - name: Check pinned Orchard model and accounting
+          python3 scripts/test-coverage.py
+          python3 scripts/test-mixed-ledger.py
+      - name: Replay reservation and independently check the R4 measurement record
+        run: python3 scripts/test-evidence.py --with-lean
+      - name: Seal and verify the example claim packages
         run: |
-          python3 scripts/generate-orchard-constants.py --check
-          python3 scripts/audit-orchard-accounting.py
           target/debug/scribe claim seal --package examples/claims/package.json --root examples/claims
           target/debug/scribe claim verify --package examples/claims/poseidon-sbox.json --root . --lake-dir lean
           target/debug/scribe claim verify --package examples/claims/range-check-8bit.json --root . --lake-dir lean
-          target/debug/scribe claim verify --package examples/claims/orchard-model.json --root . --lake-dir lean
-          target/debug/scribe claim verify --package examples/claims/orchard-accounting.json --root . --lake-dir lean
-      - name: Fetch pinned organizer reference
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          repository: Layr-Labs/hash-smash-pareto
-          ref: 4ae50b1f4dcc5e0504430e5ba47077b4657575e8
-          path: .local/organizer-reference
-          persist-credentials: false
-      - name: Compare Orchard with the pinned organizer reference
-        run: python3 scripts/test-orchard-reference.py --organizer-root .local/organizer-reference
       - name: Check Butterfly witnesses and rejection controls
         run: |
-          cargo build --locked -p scribe-cli
           python3 scripts/test-butterfly.py
           python3 scripts/test-cross-ecosystem.py
       - name: Check exact protocol corpus statements

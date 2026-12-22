@@ -20,7 +20,7 @@ def main():
         if actual != expected:
             sys.exit(f"Source binding changed: {name}. Review and reprove; do not silently bless.")
     subprocess.run([
-        "cargo", "test", "-p", "frontend-ragu", "--test", "horner_refinement",
+        "cargo", "test", "-p", "frontend-rust", "--test", "horner_refinement",
         "--locked", "--offline",
     ], cwd=ROOT, check=True)
     subprocess.run([

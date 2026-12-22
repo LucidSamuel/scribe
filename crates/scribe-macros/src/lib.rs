@@ -8,7 +8,7 @@
 //!                  spec = "out0 = 0 ∨ out0 = 1");
 //! ```
 //!
-//! Each invocation expands to a `#[test]` that runs `frontend-ragu` over the
+//! Each invocation expands to a `#[test]` that runs `frontend-rust` over the
 //! circuit and writes the extracted `CircuitIR` JSON to
 //! `target/scribe/<name>.json`. Extraction becomes something that happens
 //! automatically when the user runs the test suite they already have — no
@@ -20,7 +20,7 @@
 
 /// Re-exported so the macro expansion resolves through `$crate` regardless of
 /// what the user's crate imports.
-pub use frontend_ragu;
+pub use frontend_rust;
 
 /// Resolve where `target/scribe/` lives: `$CARGO_TARGET_DIR` when set,
 /// otherwise the nearest `target/` directory at or above the crate root
@@ -74,13 +74,13 @@ macro_rules! extract {
         #[test]
         fn $name() {
             let circuit = $circuit;
-            let opts = $crate::frontend_ragu::ExtractOptions {
+            let opts = $crate::frontend_rust::ExtractOptions {
                 name: ::core::stringify!($name).replace('_', "-"),
                 soundness_spec: $spec,
                 hypotheses: ::std::vec::Vec::new(),
                 source: ::std::format!("{}:{} (scribe extract!)", ::core::file!(), ::core::line!()),
             };
-            let ir = $crate::frontend_ragu::extract_circuit::<$field, _>(&circuit, &opts)
+            let ir = $crate::frontend_rust::extract_circuit::<$field, _>(&circuit, &opts)
                 .unwrap_or_else(|e| ::core::panic!("scribe extract! failed: {e}"));
             let json = ir.to_json().expect("CircuitIR serializes");
             let dir = $crate::scribe_out_dir(::core::env!("CARGO_MANIFEST_DIR"));

@@ -1,7 +1,7 @@
 //! The worked example the D1 acceptance asks for: `extract!` on a real ragu
 //! circuit, from a plain `cargo test`, producing schema-valid CircuitIR JSON.
 
-use frontend_ragu::circuits::BooleanBit;
+use frontend_rust::circuits::BooleanBit;
 use ragu_pasta::Fp;
 use scribe_macros as scribe;
 
@@ -33,7 +33,7 @@ fn extracted_json_round_trips() {
     assert!(ir.provenance.source.contains("extract_macro.rs"));
     assert_eq!(
         ir.provenance.source_rev.as_deref(),
-        Some(frontend_ragu::RAGU_REV)
+        Some(frontend_rust::RAGU_REV)
     );
 
     // F3: gadget-emitted constraints carry real source spans.

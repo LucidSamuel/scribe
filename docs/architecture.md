@@ -8,13 +8,15 @@ a Lean proof and a differential test are different kinds of evidence.
 
 ```mermaid
 graph LR
-    A[TOML or Ragu circuit] --> B[CircuitIR]
+    A[TOML or Rust circuit] --> B[CircuitIR]
     B --> C[Lean scaffold]
     C --> D[proof-pilot: prove or refute]
     D --> E[Lean oracle]
     F[MSM implementation pair] --> G[Differential oracle]
     E --> H[Verdict with discrimination status]
     G --> H
+    J[ML software models] --> K[Numerical and performance checks]
+    K --> H
     I[Versioned positive and negative corpora] --> H
 ```
 
@@ -23,10 +25,15 @@ graph LR
 | Crate | Responsibility |
 |---|---|
 | `scribe-core` | Domain-independent claims, oracles, corpora, outcomes and verdicts; every verdict carries measured or explicitly unmeasured discrimination. |
+| `scribe-claim` | Schema v1 claim packages, root-containment validation, and deterministic SHA-256 sealing. |
+| `butterfly` | Bounded state-machine mutation explorer (`trading`, `solana-vault`, `evm-erc4626`) and Lean witness verification. |
+| `oracle-cargo` | Rust `cargo test` mutation-calibration oracle with isolated staging, process-group timeouts, and fail-closed classification. |
+| `oracle-foundry` | Solidity `forge test` mutation-calibration oracle with isolated staging and fail-closed classification. |
+| `oracle-workload` | [ML workload validation](workload-validation.md), including numerical simulation, statistical checks, modeled scheduling and predefined triage attempts. |
 | `circuit-ir` | Polynomial constraints, public/private variables, specifications and provenance; TOML/JSON representation. |
 | `scribe-frontend` | Circuit extraction interface. |
 | `frontend-toml` | Hand-authored TOML input and emitter regression snapshots. |
-| `frontend-ragu` | Structure-only Ragu extraction, checked against host gate/constraint counts; pinned upstream revision. |
+| `frontend-rust` | Structure-only extraction from Rust circuit code, checked against host gate/constraint counts; pinned upstream revision. |
 | `scribe-macros` | Extraction through a circuit crate's ordinary Rust tests. |
 | `lean-emit` | Circuit proof/refutation scaffolds and audit commands. |
 | `proof-pilot` | Bounded LLM proof-body editing, build/LSP feedback, journals and replay. |
@@ -36,6 +43,15 @@ graph LR
 | `bench` | Repeated gadget sessions, pass@k, Wilson intervals and planted-negative alarms. |
 
 ## Acceptance boundaries
+
+[`scribe claim coverage`](claim-packages.md) runs verification and separates the
+identity of the package from the receipt of one run. [`scribe evidence verify`](evidence.md)
+can independently recalculate a reported value without requiring a theorem.
+Each result applies to its stated inputs and method.
+
+The offline workload scheduler compares assigned costs with known labels,
+a cache seeded with safe controls and early cancellation. Its savings are
+modeled. The Python hardware harness records its execution backend separately.
 
 The proof loop builds the Lake project and compiles the exact target file.
 It patches proof bodies while preserving statements, and screens forbidden

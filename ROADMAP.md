@@ -1,0 +1,66 @@
+# Scribe release plan
+
+The release test is a reviewer's ability to replay a proof, check a recorded
+quantity independently and describe the remaining assumptions from the report.
+Keep a failure, an unanswered question and a checked theorem visible together.
+
+## Current status
+
+The local build includes M0 through M3. The [reproduction guide](docs/evidence.md)
+walks through a passing calculation, four range-check proofs and a report
+that rejects a 100 ms latency target. The original R4 archive supports a
+comparison of recorded peaks. Independent comparison of the final outputs
+still requires the candidate vectors. The next release check is a second
+engineer's independent replay of the report.
+
+## M0 · Consolidation
+
+Keep Cargo, Foundry, Butterfly, external Lake replay and ML validation in one
+source build. The original combined Rust baseline is 333 passing tests. Check
+the reconciled lockfile against the Horner extraction, rebuild the Lean project
+with only its dependency cache, run the CLI examples, Python and book checks,
+and exercise the GPU plan in an environment where importing PyTorch fails.
+Label assigned scheduler costs and scripted repairs explicitly.
+
+The standalone tree retires the Orchard competition model, accounting and
+reference fixtures, two example packages, three scripts and corresponding CI
+checks. Review this scope separately. Those paths remain recoverable at
+`ec8f69c`. Tests on the retained tree say nothing about retired workflows.
+The general Poseidon S-box and range-check claims remain regression targets.
+
+## M1 · Formal coverage
+
+Recheck the four range-check declarations and report their exact statements,
+axioms and artifact identities. Separate stable package identity from the run.
+Substituting a statement or changing a pinned file must prevent acceptance.
+Require explicit gaps for intent, implementation, serialization, binaries,
+hardware and revision provenance.
+
+## M2 · Experimental evidence
+
+Check measurements without a proof project. Bind the input bytes to a digest
+and evaluate typed operations locally. Check 16 times 30 ms against 480 and
+481 ms. Preserve missing inputs and unsupported calculations as undetermined.
+With a trusted proof project supplied explicitly, replay its declarations and
+evaluate a referenced ledger entry independently in the same report.
+
+## M3 · Reproducible inference case study
+
+Prove at-most-once acceptance under durable transitions. Exhibit fresh progress,
+an observed but rejected retry and a faulty rollback control. Check a finite
+record against its reference, count frames and recalculate timings separately
+from projections. Require original raw records before attributing replay to an
+external experiment. Preserve visibility, range and deployment assumptions.
+See [evidence reproduction](docs/evidence.md) and [the model](docs/reservation.md).
+
+## Research after this release
+
+* Freeze numerical regimes before selecting independent implementation changes
+  and additional safe controls. Compare missed defects, false alarms and
+  inconclusive results at equal case and wall-time budgets. Repeat on physical
+  devices before making performance claims.
+* Extend the conditional Horner result one verified relationship at a time.
+  Track the extractor, Rust implementation, compiled binary and recorded
+  execution separately. Keep the existing axiom audit.
+* Have a second engineer reproduce the exported report from a clean checkout
+  before adding benchmark adapters or a Theora viewer.
