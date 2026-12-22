@@ -62,12 +62,50 @@ pub struct ClaimPackage {
     pub claim_id: String,
     pub source_revision: String,
     pub toolchain: String,
+    #[serde(deserialize_with = "unique_map")]
     pub parameters: BTreeMap<String, String>,
     /// Includes target profile, dependencies, proof sources, logs, and measurements.
+    #[serde(deserialize_with = "unique_map")]
     pub artifacts: BTreeMap<String, Artifact>,
     pub propositions: Vec<Proposition>,
     pub heuristics: Vec<Heuristic>,
     pub cost_ledger: Vec<CostEntry>,
+}
+
+// Struct fields already reject duplicates. Map keys must also be unique
+// after JSON escape decoding, before canonical serialization or sealing.
+fn unique_map<'de, D, V>(deserializer: D) -> Result<BTreeMap<String, V>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    V: Deserialize<'de>,
+{
+    struct Unique<V>(std::marker::PhantomData<V>);
+    impl<'de, V: Deserialize<'de>> serde::de::Visitor<'de> for Unique<V> {
+        type Value = BTreeMap<String, V>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an object with unique keys")
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut entries = BTreeMap::new();
+            while let Some(key) = map.next_key::<String>()? {
+                match entries.entry(key) {
+                    std::collections::btree_map::Entry::Vacant(slot) => {
+                        slot.insert(map.next_value()?);
+                    }
+                    std::collections::btree_map::Entry::Occupied(_) => {
+                        return Err(serde::de::Error::custom("duplicate claim map key"));
+                    }
+                }
+            }
+            Ok(entries)
+        }
+    }
+    deserializer.deserialize_map(Unique(std::marker::PhantomData))
 }
 
 /// Cannot be deserialized or constructed by callers without validation.

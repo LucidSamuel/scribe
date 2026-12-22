@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from reservation_trace import Receiver
+from reservation_trace import Receiver, output_id
 from r4_reference import clear_histories
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,12 +55,19 @@ def verify(args, folder, code, name=None):
     c = r["correspondence"]
     if name and args.with_lean:
         assert all(t["outcome"] == "accept" for t in r["formal"]["checks"])
-        assert len(r["formal"]["checks"]) == 4
+        proofs = r["formal"]["checks"]
+        assert len(proofs) == 5 and proofs[-1]["declaration"].endswith(".restart_burns_reservation")
+        assert all(t["declared_trust"] == "kernel" and t["method"] == "kernel_replay" for t in proofs)
+        assert c["lean_execution"] == "lean_interpreter"
         assert c["lean_steps"] == c["steps_checked"] > 0
     else:
-        assert r["formal"] is None and c["lean_steps"] == 0
+        assert r["formal"] is None and c["lean_steps"] == 0 and c["lean_execution"] is None
     if name and args.reports:
         (args.reports / f"{name}.json").write_bytes(p.stdout)
+        inputs = args.reports / name
+        inputs.mkdir()
+        for filename in ("evidence.json", "measurements.json"):
+            (inputs / filename).write_bytes((folder / filename).read_bytes())
     return r
 
 
@@ -129,6 +136,63 @@ def run(args, folder):
     pin(invalid, dict(source="synthetic", observations=[row]), 3)
     print("PASS 15 repinned trace divergences and 7 malformed contracts or events", flush=True)
 
+    for field in ("accepted", "observed"):
+        for bad in [["NOT_HEX"], ["A" * 64], ["a" * 64, "b" * 64]]:
+            test = deepcopy(row)
+            test["trace"]["steps"][3][field] = bad
+            pin(spec, dict(source="synthetic", observations=[test]), 3)
+    for update in ({"resource": " "}, {"steps": []}, {"steps": [row["trace"]["steps"][0]] * 4097}):
+        test = deepcopy(row)
+        test["trace"].update(update)
+        pin(spec, dict(source="synthetic", observations=[test]), 3)
+    test = deepcopy(row)
+    test["trace"]["steps"][0]["seq"] = 4096
+    pin(spec, dict(source="synthetic", observations=[test]), 3)
+    print("PASS 10 malformed delta, resource, sequence and trace-length cases")
+
+    assert output_id("Δ", "i128_hex_be", 2**64 - 1, 7, ["0" * 32, "f" * 32]) == (
+        "feba416540d8afe02a4c8f71ca2b998ba2e8ff7ebd68fa57a269a10598191de0"
+    )
+    # Verify each context change separately with repinned measurements.
+    for resource, encoding in (("another-resource", "u128_hex_be"), (RESOURCE, "i128_hex_be")):
+        alternate = deepcopy(spec)
+        alternate["reservation"]["resource"] = resource
+        alternate["population"]["encoding"] = encoding
+        test = deepcopy(row)
+        test["trace"]["resource"] = resource
+        result = pin(alternate, dict(source="synthetic", observations=[test]), 2)
+        assert result["correspondence"]["first_divergence"]["field"] == "accepted_output_sha256"
+
+    def relabel(test, label):
+        for step in test["trace"]["steps"]:
+            if step["action"]["kind"] == "deliver":
+                step["action"]["payload"] = label
+            for key in ("observed", "accepted"):
+                step[key] = [label] * len(step[key])
+
+    alternate = deepcopy(spec)
+    test = deepcopy(row)
+    resource = "receiver-Δ"
+    alternate["reservation"]["resource"] = test["trace"]["resource"] = resource
+    alternate["population"]["encoding"] = "i128_hex_be"
+    relabel(test, output_id(resource, "i128_hex_be", test["history"], test["epoch"], test["output"]))
+    pin(alternate, dict(source="synthetic", observations=[test]), 1)
+
+    # v1 remains readable against its historical package. No implicit downgrade.
+    legacy = deepcopy(spec)
+    legacy["reservation"]["schema"] = "scribe-reservation-v1"
+    pin(legacy, dict(source="synthetic", observations=[row]), 3)
+    legacy["claim_sha256"] = "f1862e3b3af9a7acf06d60078e8feede7dfeab1f57cf2c509078821e5049c0c8"
+    test = deepcopy(row)
+    raw = test["history"].to_bytes(8, "big") + test["epoch"].to_bytes(8, "big")
+    relabel(test, sha256(raw + bytes.fromhex("".join(test["output"]))).hexdigest())
+    pin(legacy, dict(source="synthetic", observations=[test]), 1)
+    pin(legacy, dict(source="synthetic", observations=[row]), 2)
+    pin(spec, dict(source="synthetic", observations=[test]), 2)
+    legacy["reservation"]["schema"] = "scribe-reservation-v2"
+    pin(legacy, dict(source="synthetic", observations=[row]), 3)
+    print("PASS v2 resource and encoding isolation, UTF-8 signed capture, v1 compatibility and version pins")
+
     # Reference-only changes must leave the accepted candidate's binding intact.
     test = deepcopy(row)
     test["reference"][0] = f'{int(test["reference"][0], 16) ^ 1:032x}'
@@ -162,6 +226,25 @@ def run(args, folder):
     assert c["steps_checked"] == 5184 and c["outcome"] == verdict
     print("PASS 1296 SQLite histories covering all length-four sequences over six actions", flush=True)
 
+    spec["population"]["histories"] = spec["checks"][0]["expected_samples"] = 2
+    burn = history(0, [ACTIONS[i] for i in (0, 4, 1, 3)])
+    retry = history(1, [ACTIONS[0], ACTIONS[2], ACTIONS[4], dict(ACTIONS[2], payload="b" * 64)])
+    steps = burn["trace"]["steps"]
+    assert [s["after"]["kind"] for s in steps] == ["reserved", "retired", "retired", "retired"]
+    assert all(not s["accepted"] for s in steps)
+    steps = retry["trace"]["steps"]
+    assert [s["observed"] for s in steps] == [[], ["a" * 64], [], ["b" * 64]]
+    assert [s["accepted"] for s in steps] == [[], ["a" * 64], [], []]
+    focused = pin(spec, dict(source="synthetic", observations=[burn, retry]), expected, "recovery-retry")
+    c = focused["correspondence"]
+    assert c["outcome"] == verdict and c["first_divergence"] is None
+    assert (c["steps_checked"], c["recorded_observations"], c["recorded_acceptances"]) == (8, 3, 1)
+    faulty = history(0, [ACTIONS[i] for i in (0, 4, 1, 3)], BrokenRecovery)
+    wrong = pin(spec, dict(source="synthetic", observations=[faulty, retry]), 2)
+    assert wrong["correspondence"]["first_divergence"] == dict(
+        history=0, epoch=500000, seq=1, field="after", expected={"kind":"retired"}, actual={"kind":"fresh"})
+    print("PASS uncertain restart, same-owner changed retry and faulty reopening at step 1", flush=True)
+
     spec["reservation"]["steps_per_epoch"] = 5
     spec["population"]["histories"] = spec["checks"][0]["expected_samples"] = 1
     actions = [ACTIONS[i] for i in (0, 2, 4, 1, 3)]
@@ -181,7 +264,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--with-lean", action="store_true")
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/scribe")
-    parser.add_argument("--reports", type=Path, help="new directory for the four JSON reports")
+    parser.add_argument("--reports", type=Path, help="new directory for JSON reports and matching inputs")
     args = parser.parse_args()
     args.binary = args.binary.resolve()
     if args.reports:

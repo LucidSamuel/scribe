@@ -5,8 +5,14 @@ import struct
 from pathlib import Path
 
 
-def output_id(history, epoch, words):
-    raw = struct.pack(">QQ", history, epoch) + bytes.fromhex("".join(words))
+def output_id(resource, encoding, history, epoch, words):
+    """Scribe reservation v2. Lengths count bytes, integers are big-endian."""
+    if encoding not in ("u128_hex_be", "i128_hex_be"):
+        raise ValueError("unsupported word encoding")
+    name = resource.encode("utf-8")
+    raw = (b"scribe-reservation-v2/accepted_output_sha256\0"
+           + struct.pack(">Q", len(name)) + name + encoding.encode("ascii")
+           + struct.pack(">QQQ", history, epoch, len(words)) + bytes.fromhex("".join(words)))
     return hashlib.sha256(raw).hexdigest()
 
 
@@ -68,9 +74,9 @@ class Receiver:
         return accepted
 
 
-def publish(path, resource, history, epoch, words):
+def publish(path, resource, encoding, history, epoch, words):
     """Only release the candidate if its delivery commits exactly once."""
-    payload = output_id(history, epoch, words)
+    payload = output_id(resource, encoding, history, epoch, words)
     receiver = Receiver(path, resource, history, epoch)
     try:
         receiver.act("restart")

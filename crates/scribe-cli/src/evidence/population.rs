@@ -34,6 +34,7 @@ pub(super) struct Observation {
 }
 
 pub(super) struct Bound {
+    pub encoding: &'static str,
     pub words: u64,
     pub mismatches: u64,
 }
@@ -91,6 +92,10 @@ impl Population {
             }
         }
         Ok(Bound {
+            encoding: match self.encoding {
+                Encoding::U128HexBe => "u128_hex_be",
+                Encoding::I128HexBe => "i128_hex_be",
+            },
             words: count * self.words_per_epoch,
             mismatches,
         })

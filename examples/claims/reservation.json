@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "claim_id": "reservation-at-most-once",
-  "source_revision": "ec8f69c64f3709af8a474d8eef4173e81582f573",
+  "source_revision": "829aa9e886b65cf5f148ccfe7147ae6426c5c587",
   "toolchain": "leanprover/lean4:v4.30.0-rc2",
   "parameters": {
     "scope": "A single receiver and resource in one epoch. Baseline restart preserves spent and retired slots and retires outstanding reservations.",
@@ -12,7 +12,7 @@
   "artifacts": {
     "proof": {
       "path": "lean/ZkGadgets/Butterfly/Reservation.lean",
-      "sha256": "761bad156da1495454c82ac1e0d81a09cda843c02c4fb47e0f71b859804dfa26"
+      "sha256": "390c3158d949959047bec7c0ef8d8e4a35bc9fc5c374f4f3b29f7ab4b72c1d4c"
     },
     "audit": {
       "path": "lean/ZkGadgets/Audit.lean",
@@ -59,6 +59,15 @@
     {
       "declaration": "Butterfly.Reservation.rollback_control",
       "statement": "let actions := [Butterfly.Reservation.Action.reserve 7, .deliver 7 11, .restart, .reserve 8, .deliver 8 12]; (Butterfly.Reservation.execute .baseline actions).accepted = [11] ∧ (Butterfly.Reservation.execute .restoreFresh actions).accepted = [12, 11]",
+      "artifact_id": "proof",
+      "trust": "kernel",
+      "axioms": [
+        "propext"
+      ]
+    },
+    {
+      "declaration": "Butterfly.Reservation.restart_burns_reservation",
+      "statement": "∀ (s : Butterfly.Reservation.State) (owner : Nat), s.slot = .reserved owner → ∀ (tail : List Butterfly.Reservation.Action), let finalState := (Butterfly.Reservation.Action.restart :: tail).foldl (Butterfly.Reservation.step .baseline) s; finalState.slot = .retired ∧ finalState.accepted = s.accepted",
       "artifact_id": "proof",
       "trust": "kernel",
       "axioms": [

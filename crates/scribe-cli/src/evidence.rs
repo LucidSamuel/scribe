@@ -505,6 +505,10 @@ fn verify(args: &Verify) -> Result<(Value, i32), String> {
             if m.reservation.is_none() && rows.iter().any(|r| r.trace.is_some()) {
                 return Err("trace requires a reservation contract".into());
             }
+            // Reject malformed traces even if a population or an earlier step diverges.
+            for trace in rows.iter().filter_map(|row| row.trace.as_ref()) {
+                trace.validate()?;
+            }
             measurements.bound = Some(population.bind(rows));
             if matches!(measurements.bound, Some(Ok(_))) {
                 // A missing value invalidates its whole population. Never filter it out.

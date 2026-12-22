@@ -17,6 +17,7 @@ from reservation_trace import publish
 ARCHIVE = "eb6ce7fc82cd52f259541b3ab69ee6def0f21b17e4a92fc95705d7432cbd83f7"
 ROOT = Path(__file__).resolve().parents[1]
 RESOURCE = "synthetic-final-output"
+ENCODING = "u128_hex_be"
 # Same entry point as seeded.py. The child has no reference file. Only
 # reconstructed synthetic words, peak and fingerprints reach the parent.
 CANDIDATE = """
@@ -70,7 +71,7 @@ def capture(archive, work):
             raise ValueError("wrong epoch or peak")
         output = flatten(result, history)
         reference = flatten(references[history], history)
-        trace = publish(work / f"{epoch}.db", RESOURCE, history, epoch, output)
+        trace = publish(work / f"{epoch}.db", RESOURCE, ENCODING, history, epoch, output)
         rows.append(dict(history=history, epoch=epoch, output=output, reference=reference, trace=trace))
     return rows
 
@@ -95,8 +96,8 @@ def main():
         input=dict(path="measurements.json", sha256=sha256(data).hexdigest()),
         claim_id=r4["claim_id"], claim_sha256=r4["claim_sha256"],
         population=dict(first_history=0, histories=64, first_epoch=500000, epochs_per_history=2,
-                        words_per_epoch=264, encoding="u128_hex_be"),
-        reservation=dict(schema="scribe-reservation-v1", resource=RESOURCE, steps_per_epoch=8,
+                        words_per_epoch=264, encoding=ENCODING),
+        reservation=dict(schema="scribe-reservation-v2", resource=RESOURCE, steps_per_epoch=8,
                          binding="accepted_output_sha256"),
         checks=[dict(id="final_vector_mismatches", operation="word_mismatches",
                      expected_samples=33792, expected=0, unit="words")],

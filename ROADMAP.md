@@ -6,7 +6,7 @@ Keep a failure, an unanswered question and a checked theorem visible together.
 
 ## Current status
 
-The local build includes M0 through M4. The [reproduction guide](docs/evidence.md)
+The local build includes M0 through M4.1. The [reproduction guide](docs/evidence.md)
 walks through a passing calculation, four range-check proofs and a report
 that rejects a 100 ms latency target. The original R4 archive supports a
 comparison of recorded peaks. Independent comparison of the final outputs
@@ -73,6 +73,16 @@ clear computation. Each recorded delivery is checked against the baseline
 Lean step function. The receiver covers final output delivery only.
 Future work should instrument an actual worker boundary and test recovery
 under process loss and concurrent access.
+
+## M4.1 · Recovery and evidence validation
+
+Prove permanent retirement after restart from a reserved state. Check that
+reopening the slot breaks the proof. Exercise SQLite recovery and a changed
+retry from one sender against both interpreters. Distinguish malformed input
+from divergent execution and expose declared trust separately from replay.
+The [v2 output contract](docs/reservation-traces.md#output-labels-and-compatibility)
+binds resource, encoding and count alongside the epoch, history and words.
+Preserve the original v1 reports for historical comparisons.
 
 ## Research after this release
 

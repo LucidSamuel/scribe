@@ -95,6 +95,7 @@ pub(super) fn check(
             row["scope"] = json!("declared Lean theorem");
             row["declaration"] = json!(p.declaration);
             row["statement"] = json!(p.statement);
+            row["declared_trust"] = json!(p.trust);
             row["axioms"] = json!(p.axioms);
             row["artifact_id"] = json!(p.artifact_id);
             row["artifact_sha256"] = json!(package.artifacts[&p.artifact_id].sha256);
@@ -139,6 +140,7 @@ pub(super) fn check(
         },
         "run": {
             "receipt_sha256": sha256_hex(&bytes),
+            "receipt_scope": "formal_claim_only",
             "environment_sha256": verification["environment_sha256"],
             "toolchain": verification["toolchain"],
             "kernel_replay": verification["kernel_replay"],
@@ -156,7 +158,10 @@ pub(crate) fn print_text(report: &Value) {
     let checks = report["checks"].as_array().expect("coverage checks");
     println!("Scribe verification coverage — {}", subject["claim_id"]);
     println!("Package SHA-256  {}", subject["package_sha256"]);
-    println!("Receipt SHA-256  {}", report["run"]["receipt_sha256"]);
+    println!(
+        "Receipt SHA-256 (formal claim only)  {}",
+        report["run"]["receipt_sha256"]
+    );
     println!("Declared metadata     {}", subject["parameters"]);
     println!(
         "Artifact integrity    {}",
@@ -178,6 +183,11 @@ pub(crate) fn print_text(report: &Value) {
             check["summary"].as_str().unwrap()
         );
         println!("  {}", check["statement"]);
+        println!(
+            "  Declared trust  {}    Verification performed  {}",
+            check["declared_trust"].as_str().unwrap(),
+            check["method"].as_str().unwrap()
+        );
         println!("  Axioms  {}", check["axioms"]);
         println!("  Artifact SHA-256  {}", check["artifact_sha256"]);
     }

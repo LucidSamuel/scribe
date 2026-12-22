@@ -55,7 +55,18 @@ each `formal.checks[].evidence_pointer` inside that same receipt. The receipt
 records proof replay only. The mixed report separately identifies the
 experiment, manifest, input digest, checker version and formal toolchain.
 
-**Expect exit 2.** All four [reservation statements](reservation.md) pass
+Each proof row reports the package's `declared_trust` alongside the actual
+`method`. An `unchecked` declaration still requires successful kernel replay.
+The verifier rejects `native_decide` declarations. Duplicate keys in either
+the parameters or artifact map make the package invalid before sealing.
+
+The receipt has scope `formal_claim_only` in the report. If the input digest
+fails and a trusted claim is supplied, the CLI still checks that claim and
+can write its receipt. Input integrity rejects, data checks stay undetermined
+and the overall verdict rejects. A malformed pinned measurement instead
+stops processing with exit 3 before the proof runs.
+
+**Expect exit 2.** All five [reservation statements](reservation.md) pass
 replay and seven data checks pass. The projected latency exceeds the proposed
 100 ms budget. This is a useful failing example. The report keeps the formal
 result under `formal` even when the last numerical check fails. Omit

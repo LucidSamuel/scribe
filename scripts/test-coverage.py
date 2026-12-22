@@ -48,6 +48,7 @@ for index, (check, theorem) in enumerate(zip(report["checks"], package["proposit
         assert check[key] == theorem[key], check
     assert check["artifact_sha256"] == package["artifacts"][theorem["artifact_id"]]["sha256"]
     assert check["evidence_pointer"] == f"/sealed_package/package/propositions/{index}"
+    assert check["declared_trust"] == theorem["trust"]
     assert check["method"] == "kernel_replay" and check["outcome"] == "accept"
     assert check["coverage"] == "checked" and "Unmeasured" in check["discrimination"]
 gaps = {gap["scope"]: gap for gap in report["gaps"]}
@@ -67,3 +68,30 @@ with tempfile.TemporaryDirectory() as tmp:
     path.write_text(json.dumps(package))
     coverage(path, receipt, "SHA-256 mismatch")
     print("PASS coverage withheld on statement and artifact mismatch", flush=True)
+
+with tempfile.TemporaryDirectory() as tmp:
+    path = Path(tmp) / "claim.json"
+    package = json.loads(source.read_text())
+    package["propositions"][0]["trust"] = "unchecked"
+    path.write_text(json.dumps(package))
+    report = coverage(path, Path(tmp) / "verified.json")
+    check = report["checks"][0]
+    assert check["declared_trust"] == "unchecked" and check["method"] == "kernel_replay"
+    assert check["outcome"] == "accept" and report["run"]["receipt_scope"] == "formal_claim_only"
+    package["propositions"][0]["trust"] = "native_decide"
+    path.write_text(json.dumps(package))
+    coverage(path, Path(tmp) / "native.json", "native_decide claims are not supported")
+    print("PASS declared trust stays independent of actual kernel replay")
+    for name in ("parameters", "artifacts"):
+        doc = json.loads(source.read_text())
+        key = next(iter(doc[name]))
+        escaped = '"\\u%04x%s"' % (ord(key[0]), key[1:])
+        entry = json.dumps(doc[name][key])
+        raw = json.dumps(doc)
+        marker = json.dumps(name) + ": {"
+        path.write_text(raw.replace(marker, marker + escaped + ": " + entry + ", ", 1))
+        assert json.loads(path.read_text()) == doc
+        result = subprocess.run([binary, "claim", "seal", "--package", path, "--root", repo],
+                                capture_output=True, text=True, timeout=30)
+        assert result.returncode == 3 and not result.stdout and "duplicate claim map key" in result.stderr
+    print("PASS duplicate parameter and artifact keys rejected before sealing")

@@ -79,6 +79,29 @@ theorem at_most_once (actions : List Action) :
   have h : invariant (execute .baseline actions) := run_preserves actions initial rfl
   cases hs : (execute .baseline actions).slot <;> simp [invariant, hs] at h <;> simp [h]
 
+private theorem retired_stays (actions : List Action) (obs acc : List Nat) :
+    let finalState := actions.foldl (step .baseline) ⟨.retired, obs, acc⟩
+    finalState.slot = .retired ∧ finalState.accepted = acc := by
+  induction actions generalizing obs with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons a rest ih =>
+    cases a with
+    | deliver owner payload => exact ih (payload :: obs)
+    | reserve _ => exact ih obs
+    | restart => exact ih obs
+    | retire => exact ih obs
+
+/-- Even after arbitrary further requests, an uncertain slot stays retired and
+no new delivery is accepted. Refused deliveries can still be observed. -/
+theorem restart_burns_reservation (s : State) (owner : Nat) (h : s.slot = .reserved owner)
+    (tail : List Action) :
+    let finalState := (Action.restart :: tail).foldl (step .baseline) s
+    finalState.slot = .retired ∧ finalState.accepted = s.accepted := by
+  rcases s with ⟨slot, obs, acc⟩
+  change slot = .reserved owner at h
+  subst slot
+  exact retired_stays tail obs acc
+
 /-- Refusing everything would violate this progress property. -/
 theorem fresh_progress (owner payload : Nat) :
     (execute .baseline [.restart, .reserve owner, .deliver owner payload]).accepted = [payload] := by
@@ -98,6 +121,7 @@ theorem rollback_control :
 
 #audit_axioms step_preserves
 #audit_axioms at_most_once
+#audit_axioms restart_burns_reservation
 #audit_axioms fresh_progress
 #audit_axioms observed_retry
 #audit_axioms rollback_control

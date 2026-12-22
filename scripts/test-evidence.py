@@ -190,6 +190,7 @@ def completeness(root):
 def check_receipt(report, path):
     raw = path.read_bytes()
     formal = report["formal"]
+    assert formal["run"]["receipt_scope"] == "formal_claim_only"
     assert hashlib.sha256(raw).hexdigest() == formal["run"]["receipt_sha256"]
     assert not path.stat().st_mode & 0o077
     receipt = json.loads(raw)
@@ -200,6 +201,7 @@ def check_receipt(report, path):
         value = receipt
         for key in pointer.split("/")[1:]:
             value = value[int(key)] if isinstance(value, list) else value[key]
+        assert check["declared_trust"] == value["trust"] and check["method"] == "kernel_replay"
         for field in ("declaration", "statement", "artifact_id", "axioms"):
             assert check[field] == value[field]
     print("PASS private same-run receipt digest and all theorem pointers")
@@ -230,8 +232,20 @@ def mixed(with_lean, receipt):
         assert receipt.read_bytes() == original
         formal = report["formal"]
         assert formal["run"]["kernel_replay"]["probe_replayed"]
-        assert [c["outcome"] for c in formal["checks"]] == ["accept"] * 4
+        assert [c["outcome"] for c in formal["checks"]] == ["accept"] * 5
         assert formal["subject"]["package_sha256"] == report["required_claim_sha256"]
+        # Explicit proof replay stays independent of failed input integrity.
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp)
+            (bad / "evidence.json").write_bytes((folder / "evidence.json").read_bytes())
+            (bad / "measurements.json").write_bytes(b"{}")
+            path = bad / "claim-only.json"
+            mismatch = run(bad, 2, *flags[:-1], path)
+            assert mismatch["artifact_integrity"]["outcome"] == "reject"
+            assert all(row["outcome"] == "undetermined" for row in mismatch["checks"])
+            assert [row["outcome"] for row in mismatch["formal"]["checks"]] == ["accept"] * 5
+            check_receipt(mismatch, path)
+            print("PASS formal receipt on an input mismatch cannot confer data acceptance")
     else:
         assert report["formal"] is None
         assert any(g["scope"] == "companion proof" for g in report["gaps"])

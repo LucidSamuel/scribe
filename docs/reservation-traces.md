@@ -26,7 +26,7 @@ results independently.
 | Report section | Expected result | Meaning |
 |---|---|---|
 | `checks[0]` | 0 mismatches across 33,792 words | Every recorded candidate word equals its clear reference. |
-| `formal.checks` | Four declarations accepted | The kernel replayed the pinned reservation theorems under their stated assumptions. |
+| `formal.checks` | Five declarations accepted | The kernel replayed the pinned reservation theorems under their stated assumptions. |
 | `correspondence` | 1,024 local and Lean steps, 384 observed and 128 accepted | Each SQLite step matches the baseline model on the supplied history. Each accepted label binds that epoch's candidate. |
 
 Omitting `--claim` runs the Rust interpreter without executing Lean. A
@@ -34,10 +34,21 @@ conforming record then returns 1 (undetermined). An actual divergence returns
 2 even without Lean. A malformed package, wrong companion or disagreement
 between interpreters returns 3. Older evidence packages need no new fields.
 
+For a portable local-only check in Bash or Zsh, capture the expected exit
+code separately. The resulting file has zero Lean steps and no formal replay.
+
+```sh
+rc=0
+target/release/scribe evidence verify examples/evidence/m4-seeded --format json > .local/m4-local.json || rc=$?
+test "$rc" -eq 1
+```
+
 The receipt covers the theorem replay. The report separately names the
 manifest, measurement digest and Lean adapter digest. The package pins the
-model and its dependencies. The interpreter cross-check is finite execution,
-not a new kernel proof about SQLite or the candidate implementation.
+model and its dependencies. The correspondence field
+`lean_execution` records `lean_interpreter` when the adapter ran and
+`null` otherwise. This finite cross-check leaves the general behavior of
+SQLite and the candidate implementation unproved.
 
 ## Produce another synthetic capture
 
@@ -80,7 +91,7 @@ shown in the example manifest. Add this object to the manifest.
 ```json
 {
   "reservation": {
-    "schema": "scribe-reservation-v1",
+    "schema": "scribe-reservation-v2",
     "resource": "synthetic-final-output",
     "steps_per_epoch": 8,
     "binding": "accepted_output_sha256"
@@ -113,16 +124,41 @@ including refused actions. For example, a refused delivery looks like this.
   the observed log. Only a matching reservation adds it to the accepted
   log. Other actions append nothing. Preserve the logs across restart.
 * Use lowercase 64-digit hexadecimal payload labels. With
-  `accepted_output_sha256`, require a single acceptance of
-  `SHA256(history_u64_be || epoch_u64_be || output_word_0_be || ...)`.
-  Each output word uses exactly 16 raw bytes. The separately checked
-  resource is fixed by the trusted manifest. A digest binds data. It does
-  not authenticate the recorder. `transitions_only` allows zero accepts
-  and checks state transitions without an output binding.
+  `accepted_output_sha256`, require exactly one acceptance of the label
+  defined below. The `transitions_only` mode permits zero acceptances and
+  checks event semantics without binding candidate words.
 * Pin the measurement bytes in the manifest and retain the manifest
   independently. A recorder could omit events or fabricate a consistent
   transcript. The schema checks shape. The CLI enforces ordering, bindings,
   event semantics, vector dimensions and verdicts.
+
+## Output labels and compatibility
+
+Version 2 changes the reservation contract in the manifest. The per-trace
+JSON shape and the evidence report schema are unchanged. Compute SHA-256
+over these fields in order, without padding or extra separators.
+
+1. ASCII `scribe-reservation-v2/accepted_output_sha256` and one zero byte.
+2. Resource length in UTF-8 bytes as an unsigned 64-bit big-endian integer,
+   then the exact UTF-8 bytes of the resource.
+3. The eleven ASCII bytes of `u128_hex_be` or `i128_hex_be`.
+4. History, epoch and word count, each an unsigned 64-bit big-endian integer.
+5. The candidate words in order, each exactly 16 big-endian bytes.
+
+Display the digest as 64 lowercase hexadecimal digits. A label from a
+different resource or signedness fails this check. The digest cannot
+authenticate the recorder. The v2 contract requires the five-theorem
+companion. The CLI still accepts historical `scribe-reservation-v1` with
+its original four-theorem package, which uses only history, epoch and
+words in the digest. For full historical replay use the trusted claim
+and Lean project from commit `829aa9e` together. Never rewrite a v1
+manifest to relabel its original measurements as v2.
+
+The CLI checks every present trace for valid lengths, resource, sequence
+range, action payload and event deltas before replay. Each delta contains
+zero or one canonical label. Malformed input exits 3 without a verdict.
+A well-formed label that disagrees with execution exits 2 with a divergence.
+A missing trace or a valid trace of the wrong declared length also exits 2.
 
 ## How disagreements are located
 
@@ -141,6 +177,13 @@ required acceptance is reported at the end of the row.
 python3 scripts/test-reservation.py --with-lean --binary target/release/scribe \
   --reports .local/new-control-reports
 ```
+
+The output directory holds one report per case and a matching subdirectory
+with the exact manifest and measurements. The two focused histories in
+`recovery-retry` check retirement on an uncertain restart and a changed
+payload from the same owner after successful delivery. Only the first
+payload is accepted. The successful candidate trace cannot exercise a
+burned reservation because that trace requires an accepted output.
 
 The controls enumerate all 1,296 four-action histories over two reserves,
 two deliveries, restart and retire. A separate faulty recovery implementation

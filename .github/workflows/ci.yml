@@ -92,6 +92,8 @@ jobs:
           python3 scripts/test-claim-verification.py
       - name: Replay reservation and independently check the R4 measurement record
         run: python3 scripts/test-evidence.py --with-lean
+      - name: Check the recovery proof against a reopening mutation
+        run: python3 scripts/test-reservation-proof.py
       - name: Compare SQLite traces with Lean and verify complete synthetic candidates
         run: python3 scripts/test-reservation.py --with-lean
       - name: Seal and verify the example claim packages

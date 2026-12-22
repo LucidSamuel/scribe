@@ -10,15 +10,24 @@ use std::process::Command;
 
 const ADAPTER: &str = include_str!("ReservationReplay.lean");
 // The sealed companion pins the model, theorem statements, toolchain and imports.
-const PACKAGE: &str = "f1862e3b3af9a7acf06d60078e8feede7dfeab1f57cf2c509078821e5049c0c8";
+const LEGACY_PACKAGE: &str = "f1862e3b3af9a7acf06d60078e8feede7dfeab1f57cf2c509078821e5049c0c8";
+const PACKAGE: &str = "b50d62a9c4f27343ddf5df13d0bf30a161db13168d3002661cd122efb8e76f26";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Contract {
-    schema: String,
+    schema: Version,
     resource: String,
     steps_per_epoch: usize,
     binding: Binding,
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy)]
+enum Version {
+    #[serde(rename = "scribe-reservation-v1")]
+    Legacy,
+    #[serde(rename = "scribe-reservation-v2")]
+    V2,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -66,6 +75,38 @@ enum Action {
     Retire {},
 }
 
+impl Trace {
+    pub(super) fn validate(&self) -> Result<(), String> {
+        fn label(payload: &str) -> bool {
+            payload.len() == 64
+                && payload
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        }
+        if self.resource.trim().is_empty() || !(1..=4096).contains(&self.steps.len()) {
+            return Err("trace requires a resource and 1..4096 steps".into());
+        }
+        for step in &self.steps {
+            if step.seq >= 4096 {
+                return Err("trace sequence number exceeds 4095".into());
+            }
+            if let Action::Deliver { payload, .. } = &step.action {
+                if !label(payload) {
+                    return Err("delivery payload must be a canonical SHA-256 label".into());
+                }
+            }
+            for delta in [&step.observed, &step.accepted] {
+                if delta.len() > 1 || delta.iter().any(|value| !label(value)) {
+                    return Err(
+                        "event delta must contain zero or one canonical SHA-256 label".into(),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Slot {
     fn label(self) -> String {
         match self {
@@ -97,11 +138,21 @@ impl Slot {
     }
 }
 
-fn output_id(row: &Observation) -> String {
+fn output_id(row: &Observation, contract: &Contract, encoding: &str) -> String {
     // Population validation has already established canonical 32-digit words.
     let mut hash = Sha256::new();
+    if let Version::V2 = contract.schema {
+        hash.update(b"scribe-reservation-v2/accepted_output_sha256\0");
+        hash.update((contract.resource.len() as u64).to_be_bytes());
+        hash.update(contract.resource.as_bytes());
+        // Both supported encoding tags occupy exactly eleven ASCII bytes.
+        hash.update(encoding.as_bytes());
+    }
     hash.update(row.history.to_be_bytes());
     hash.update(row.epoch.to_be_bytes());
+    if let Version::V2 = contract.schema {
+        hash.update((row.output.len() as u64).to_be_bytes());
+    }
     for word in &row.output {
         let bits = u128::from_str_radix(word, 16).expect("validated population word");
         hash.update(bits.to_be_bytes());
@@ -136,10 +187,10 @@ impl Replay {
         }
     }
 
-    fn trace(&mut self, row: &Observation, contract: &Contract) -> Result<(), String> {
+    fn trace(&mut self, row: &Observation, contract: &Contract, encoding: &str) {
         let Some(trace) = &row.trace else {
             self.record_divergence(row, 0, "trace", "required", Value::Null);
-            return Ok(());
+            return;
         };
         if (trace.history, trace.epoch, &trace.resource)
             != (row.history, row.epoch, &contract.resource)
@@ -160,7 +211,7 @@ impl Replay {
                 contract.steps_per_epoch,
                 trace.steps.len(),
             );
-            return Ok(());
+            return;
         }
         self.actions.push_str("begin\n");
         let mut state = Slot::Fresh {};
@@ -169,13 +220,6 @@ impl Replay {
             match &event.action {
                 Action::Reserve { owner } => writeln!(self.actions, "reserve {owner}").unwrap(),
                 Action::Deliver { owner, payload } => {
-                    if payload.len() != 64
-                        || !payload
-                            .bytes()
-                            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-                    {
-                        return Err("delivery payload must be a canonical SHA-256 label".into());
-                    }
                     writeln!(self.actions, "deliver {owner} {payload}").unwrap();
                 }
                 Action::Restart {} => self.actions.push_str("restart\n"),
@@ -215,7 +259,7 @@ impl Replay {
             state = after;
         }
         if matches!(contract.binding, Binding::AcceptedOutputSha256) {
-            let expected = output_id(row);
+            let expected = output_id(row, contract, encoding);
             if accepted_id.map(|(_, id)| id) != Some(&expected) {
                 self.record_divergence(
                     row,
@@ -226,7 +270,6 @@ impl Replay {
                 );
             }
         }
-        Ok(())
     }
 
     fn cross_check(&self, lake: &Path) -> Result<(), String> {
@@ -260,14 +303,17 @@ impl Replay {
 
 impl Contract {
     pub fn validate(&self, manifest: &super::Manifest) -> Result<(), String> {
-        if self.schema != "scribe-reservation-v1"
-            || self.resource.trim().is_empty()
+        let package = match self.schema {
+            Version::Legacy => LEGACY_PACKAGE,
+            Version::V2 => PACKAGE,
+        };
+        if self.resource.trim().is_empty()
             || !(1..=4096).contains(&self.steps_per_epoch)
             || manifest.population.is_none()
             || manifest.claim_id.as_deref() != Some("reservation-at-most-once")
-            || manifest.claim_sha256.as_deref() != Some(PACKAGE)
+            || manifest.claim_sha256.as_deref() != Some(package)
         {
-            return Err("reservation requires v1, a resource, 1..4096 steps, a population and the pinned reservation companion".into());
+            return Err("reservation requires a resource, 1..4096 steps, a population and the companion pinned for its schema".into());
         }
         Ok(())
     }
@@ -282,12 +328,12 @@ impl Contract {
         let result = match data.and_then(|m| m.bound.as_ref()) {
             None => unknown("verified population unavailable"),
             Some(Err(_)) => reject("invalid observation population"),
-            Some(Ok(_)) => {
+            Some(Ok(bound)) => {
                 for row in data
                     .and_then(|m| m.observations.as_deref())
                     .unwrap_or_default()
                 {
-                    run.trace(row, self)?;
+                    run.trace(row, self, bound.encoding);
                 }
                 if let Some(path) = lake.filter(|_| run.steps != 0) {
                     run.cross_check(path)?;
@@ -311,6 +357,11 @@ impl Contract {
         row["adapter_sha256"] = json!(digest(ADAPTER.as_bytes()));
         row["steps_checked"] = json!(run.steps);
         row["lean_steps"] = json!(lean_steps);
+        row["lean_execution"] = if lean_steps == 0 {
+            Value::Null
+        } else {
+            json!("lean_interpreter")
+        };
         row["recorded_observations"] = json!(run.observed);
         row["recorded_acceptances"] = json!(run.accepted);
         row["first_divergence"] = json!(run.first);
@@ -321,6 +372,26 @@ impl Contract {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v2_label_uses_utf8_byte_count_and_fixed_width_fields() {
+        let contract = Contract {
+            schema: Version::V2,
+            resource: "Δ".into(),
+            binding: Binding::AcceptedOutputSha256,
+            steps_per_epoch: 2,
+        };
+        let row: Observation = serde_json::from_value(json!({
+            "history": u64::MAX, "epoch": 7,
+            "output": ["0".repeat(32), "f".repeat(32)],
+            "reference": ["0".repeat(32), "f".repeat(32)]
+        }))
+        .unwrap();
+        assert_eq!(
+            output_id(&row, &contract, "i128_hex_be"),
+            "feba416540d8afe02a4c8f71ca2b998ba2e8ff7ebd68fa57a269a10598191de0"
+        );
+    }
 
     #[test]
     fn published_schema_covers_the_captured_traces() {

@@ -38,6 +38,12 @@ belong to an outside observer. A receiver cannot read or reset those histories.
 
 - `at_most_once` covers every finite sequence of requests under baseline
   recovery, including refused requests and any number of restarts.
+- `restart_burns_reservation` starts with any reserved state. After restart
+  and every finite continuation, the slot remains retired and the accepted
+  list is unchanged. Further attempts may still be observed. At-most-once
+  alone permits reopening an unused slot. Run
+  `python3 scripts/test-reservation-proof.py` after building Lean to confirm
+  that reopening that slot breaks this proof in a temporary model.
 - `fresh_progress` shows that any owner can use a fresh slot after restart by
   reserving it and delivering a payload. This checks that the receiver can
   make progress under that schedule. Eventual delivery under arbitrary
