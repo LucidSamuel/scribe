@@ -94,6 +94,8 @@ jobs:
         run: python3 scripts/test-evidence.py --with-lean
       - name: Replay the recorded CPU inference worker and reject paired substitutions
         run: python3 scripts/test-worker.py --with-lean
+      - name: Verify the signed CPU capture and reject evidence substitutions
+        run: python3 scripts/test-provenance.py --with-lean
       - name: Check the recovery proof against a reopening mutation
         run: python3 scripts/test-reservation-proof.py
       - name: Compare SQLite traces with Lean and verify complete synthetic candidates

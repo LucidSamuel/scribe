@@ -6,7 +6,7 @@ Keep a failure, an unanswered question and a checked theorem visible together.
 
 ## Current status
 
-Scribe covers M0 through M4.1 and the M6 CPU worker example. M5 added a read-only [Theora viewer](https://github.com/LucidSamuel/theora/pull/2).
+Scribe covers M0 through M4.1 and the M6 and M7 CPU worker examples. M5 added a read-only [Theora viewer](https://github.com/LucidSamuel/theora/pull/2).
 The [M5.1 release replay](docs/release-replay.md) produces all six review
 cases from a trusted checkout or source archive. A separate reviewer should
 reproduce the results and document any differences before release.
@@ -97,9 +97,16 @@ a control in which the recorded and reference logits were changed together.
 The live harness races two workers for one SQLite ledger and kills processes
 before and after commit. The six M5.1 review cases remain separate.
 
-The next question is whether a reviewer can trust who made a recording,
-when it was made and which executable and device actually ran. Local replay
-does not establish those facts.
+## M7 · Execution provenance and authenticated collection
+
+[Challenge and authenticate a CPU capture](docs/execution-provenance.md).
+Bind the plan and four source files before launch. Check each committed
+delivery against the challenge, then verify the collector signature, model
+outputs and Lean transitions independently. Keep archive review repeatable.
+Require a retained reviewer ledger for one-time local acceptance.
+
+A trusted collector can still misreport its runtime or clock. Independent
+machine identity, isolated signing and rollback-resistant storage remain open.
 
 ## Research after this release
 

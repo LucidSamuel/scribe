@@ -69,6 +69,15 @@ Use only a trusted claim package, artifact root and Lake project. Lake may
 write build artifacts. A receipt saved with `--receipt-out` can include local
 paths and build logs. Keep it private.
 
+For [authenticated captures](docs/execution-provenance.md), pin the public key
+and plan independently and retain the original reviewer challenge. Always
+supply those inputs and choose a verification mode when authentication is
+required. The unsigned workflow remains available for older packages.
+Keep private keys and the reviewer ledger outside the repository. Trust the
+collector environment and use a private persistent local filesystem. A copied
+or restored ledger can admit a replay. A signature does not attest a device,
+clock, process isolation or complete logging.
+
 The [reservation experiment](docs/reservation-traces.md) separates
 verification of a data package from candidate capture. Capture explicitly
 executes four Python modules from the one pinned public simulation archive.

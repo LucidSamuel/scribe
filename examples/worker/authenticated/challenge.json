@@ -1,0 +1,14 @@
+{
+  "schema": "scribe-challenge-v1",
+  "plan_sha256": "b20749de75b90daadadd7a6aa5eb473cebe74cae953017befa61c88ef315821c",
+  "code": {
+    "collect_worker": "bb83b887ce1419a115ddb3f5ad4ff59c2e9ded389da21e6f23d24aebc48bdaa7",
+    "inference_worker": "94a002903b068a74cdaca5a3a813eb78c0566d0aafc747a57af0245a5f2ab10d",
+    "capture_worker": "9fadfaf92b80004f5e1518b19c07fc73a670ec3db6aaf67fc126f6d76a61ffb5",
+    "reservation_trace": "9e27fe949a2d7cf0b3e314e64c288fa15725139eed7d13fc0ed132ef3f514d60"
+  },
+  "signer_sha256": "078ca6ed48c6523163fbc3ff3947a75ed37cf18265b2a57d2f38d9fa359c9759",
+  "nonce": "b60110f32c76fe96c232955ddad1647ccea336cc8fd371c3c27301d6e33aaea0",
+  "issued_ms": 1797996210614,
+  "expires_ms": 1797998010614
+}

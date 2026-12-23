@@ -258,3 +258,62 @@ impl Policy {
         )))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn live_policy_requires_private_storage_and_current_time() {
+        use std::os::unix::fs::PermissionsExt;
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/worker/authenticated");
+        let root = fixture.join("evidence").canonicalize().unwrap();
+        let mut challenge: Challenge =
+            serde_json::from_slice(&read(&fixture.join("challenge.json")).unwrap()).unwrap();
+        let raw = read(&root.join("evidence.json")).unwrap();
+        let manifest: Manifest = serde_json::from_slice(&raw).unwrap();
+        let mut record = manifest.provenance.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let check = |ledger: &Path, c: &Challenge, r: &Record| {
+            first_use(ledger, &root, c, r, &raw).map(|result| exit_code(&result))
+        };
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(check(dir.path(), &challenge, &record).is_err());
+        assert!(check(&root, &challenge, &record).is_err());
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        record.finished_ms = u64::MAX;
+        challenge.expires_ms = u64::MAX;
+        assert_eq!(check(dir.path(), &challenge, &record), Ok(2));
+        record.finished_ms = 1;
+        challenge.expires_ms = 2;
+        assert_eq!(check(dir.path(), &challenge, &record), Ok(2));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+        challenge.expires_ms = u64::MAX;
+        assert_eq!(check(dir.path(), &challenge, &record), Ok(0));
+        assert_eq!(check(dir.path(), &challenge, &record), Ok(2));
+    }
+
+    #[test]
+    fn concurrent_and_interrupted_consumption() {
+        let dir = tempfile::tempdir().unwrap();
+        let barrier = std::sync::Barrier::new(16);
+        let count = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..16)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        consume(dir.path(), "nonce", "manifest").unwrap()
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|w| usize::from(w.join().unwrap()))
+                .sum::<usize>()
+        });
+        assert_eq!(count, 1);
+        fs::write(dir.path().join("pending.used"), "").unwrap();
+        assert!(!consume(dir.path(), "pending", "other").unwrap());
+    }
+}
