@@ -13,10 +13,8 @@ scribe::extract!(
     spec = "out0 = 0 ∨ out0 = 1"
 );
 
-/// Runs after the macro-generated test in the same process would be flaky
-/// (test order is not guaranteed), so this test re-runs the extraction
-/// itself and checks the artifact end-to-end: written where documented,
-/// version-gated on the way back in, spec carried, sources cited.
+/// Run extraction here too so this test works alone or concurrently with
+/// the generated test. Both publish a complete document at the same path.
 #[test]
 fn extracted_json_round_trips() {
     ragu_boolean_bit(); // deterministic: same extraction, same bytes

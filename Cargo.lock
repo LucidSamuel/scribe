@@ -1347,6 +1347,7 @@ dependencies = [
  "circuit-ir",
  "frontend-rust",
  "ragu_pasta",
+ "tempfile",
 ]
 
 [[package]]

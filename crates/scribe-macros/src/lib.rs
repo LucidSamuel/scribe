@@ -44,6 +44,21 @@ pub fn scribe_out_dir(manifest_dir: &str) -> std::path::PathBuf {
     target.join("scribe")
 }
 
+/// Write beside the destination so parallel extractions publish complete files
+/// with one rename. A reader that already opened the old file can finish it.
+#[doc(hidden)]
+pub fn publish_json(path: &std::path::Path, json: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = path.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "missing output directory")
+    })?;
+    std::fs::create_dir_all(dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    writeln!(file, "{json}")?;
+    file.persist(path)?;
+    Ok(())
+}
+
 /// Expand to a `#[test]` that extracts `$circuit` (over field `$field`) into
 /// `target/scribe/<name>.json`.
 ///
@@ -84,10 +99,8 @@ macro_rules! extract {
                 .unwrap_or_else(|e| ::core::panic!("scribe extract! failed: {e}"));
             let json = ir.to_json().expect("CircuitIR serializes");
             let dir = $crate::scribe_out_dir(::core::env!("CARGO_MANIFEST_DIR"));
-            ::std::fs::create_dir_all(&dir)
-                .unwrap_or_else(|e| ::core::panic!("cannot create {}: {e}", dir.display()));
             let path = dir.join(::core::concat!(::core::stringify!($name), ".json"));
-            ::std::fs::write(&path, ::std::format!("{json}\n"))
+            $crate::publish_json(&path, &json)
                 .unwrap_or_else(|e| ::core::panic!("cannot write {}: {e}", path.display()));
             ::std::eprintln!("[scribe extract!] wrote {}", path.display());
         }
@@ -96,6 +109,21 @@ macro_rules! extract {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn replacing_output_preserves_an_open_reader() {
+        use std::io::Read;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("scribe/circuit.json");
+        super::publish_json(&path, "[1]").unwrap();
+        let mut reader = std::fs::File::open(&path).unwrap();
+        super::publish_json(&path, "[2]").unwrap();
+
+        let mut prior = String::new();
+        reader.read_to_string(&mut prior).unwrap();
+        assert_eq!(prior, "[1]\n");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "[2]\n");
+    }
+
     #[test]
     fn out_dir_finds_workspace_target() {
         // This crate lives in a workspace whose target/ is two levels up; the

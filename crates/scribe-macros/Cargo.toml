@@ -14,6 +14,7 @@ description = "scribe::extract! — ragu circuit extraction as a plain cargo tes
 
 [dependencies]
 frontend-rust = { path = "../frontend-rust" }
+tempfile = "3"
 
 [dev-dependencies]
 circuit-ir = { path = "../circuit-ir" }
