@@ -2,6 +2,7 @@
 //! select a trusted Lean project. An experiment cannot launch a verifier.
 mod population;
 mod reservation;
+mod worker;
 use crate::verdict::report_check;
 use clap::{Args, Subcommand, ValueEnum};
 use population::{Bound, Observation, Population};
@@ -32,6 +33,9 @@ struct Verify {
     directory: PathBuf,
     #[arg(long, value_enum, default_value = "text")]
     format: Format,
+    /// Independently supplied CPU model and prompt plan. This file is data only.
+    #[arg(long)]
+    worker_plan: Option<PathBuf>,
     /// Also replay this trusted Lean package. Lake may run project code.
     #[arg(long)]
     claim: Option<PathBuf>,
@@ -62,6 +66,7 @@ struct Manifest {
     checks: Vec<Check>,
     population: Option<Population>,
     reservation: Option<reservation::Contract>,
+    worker_plan_sha256: Option<String>,
     assumptions: Vec<String>,
     limitations: Vec<String>,
     /// Identifies a required companion, never a path or a command.
@@ -93,6 +98,7 @@ enum Source {
 #[serde(deny_unknown_fields)]
 struct Measurements {
     source: Source,
+    worker: Option<worker::Identity>,
     layers: Option<u64>,
     ms_per_layer: Option<u64>,
     frame_bytes: Option<Vec<u64>>,
@@ -226,7 +232,10 @@ impl Manifest {
                 "expected v1, named experiment, 1..32 checks and paired companion ID/digest".into(),
             );
         }
-        for hash in std::iter::once(&self.input.sha256).chain(&self.claim_sha256) {
+        for hash in std::iter::once(&self.input.sha256)
+            .chain(&self.claim_sha256)
+            .chain(&self.worker_plan_sha256)
+        {
             if hash.len() != 64
                 || !hash
                     .bytes()
@@ -519,6 +528,7 @@ fn verify(args: &Verify) -> Result<(Value, i32), String> {
             return Err("observations require a manifest population".into());
         }
     }
+    let worker = worker::verify(&m, data.as_ref(), args.worker_plan.as_deref())?;
     let lake = args
         .claim
         .as_ref()
@@ -582,6 +592,7 @@ fn verify(args: &Verify) -> Result<(Value, i32), String> {
         .into_iter()
         .fold(exit_code(&integrity), i32::max)
         .max(i32::from(missing_claim))
+        .max(worker.as_ref().map_or(0, |(_, code)| *code))
         .max(correspondence.as_ref().map_or(0, |(_, code)| *code));
     let integrity = report_check("sha256", integrity);
     let mut gaps = vec![
@@ -591,6 +602,10 @@ fn verify(args: &Verify) -> Result<(Value, i32), String> {
     if correspondence.is_some() {
         gaps.push(json!({"scope":"trace provenance and generalization","coverage":"unverified",
             "reason":"The check covers supplied serialized events only. It cannot authenticate the recorder, establish complete logging, or prove behavior on other executions."}));
+    }
+    if worker.is_some() {
+        gaps.push(json!({"scope":"worker identity and timing","coverage":"unverified",
+            "reason":"Logit replay checks the supplied plan. It does not authenticate the process, runtime, timing, hardware or freshness of this run."}));
     }
     if missing_claim {
         gaps.push(json!({"scope":"companion proof","coverage":"unverified","reason":"Supply --claim with trusted inputs to replay this package."}));
@@ -614,6 +629,9 @@ fn verify(args: &Verify) -> Result<(Value, i32), String> {
         "formal": formal.map(|pair|pair.1),
         "gaps": gaps,
     });
+    if let Some((check, _)) = worker {
+        report["worker"] = check;
+    }
     if let Some((check, _)) = correspondence {
         report["correspondence"] = check;
     }
@@ -656,6 +674,18 @@ fn print_report(r: &Value) {
         );
         if c["outcome"] != "accept" {
             println!("               {}", label(&c["reason"]))
+        }
+    }
+    if let Some(c) = r.get("worker") {
+        println!(
+            "CPU model replay {}  {} predictions, {} logits",
+            label(&c["outcome"]).to_ascii_uppercase(),
+            c["predictions_checked"],
+            c["logits_checked"]
+        );
+        println!("  {}", label(&c["reason"]));
+        if !c["first_divergence"].is_null() {
+            println!("  First divergence {}", c["first_divergence"]);
         }
     }
     if let Some(c) = r.get("correspondence") {

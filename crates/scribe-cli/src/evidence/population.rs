@@ -28,7 +28,8 @@ pub(super) struct Observation {
     pub epoch: u64,
     pub output: Vec<String>,
     pub trace: Option<super::reservation::Trace>,
-    reference: Vec<String>,
+    pub reference: Vec<String>,
+    pub prediction: Option<super::worker::Prediction>,
     pub oracle_match: Option<bool>,
     pub host_ns: Option<u64>,
 }
@@ -40,6 +41,15 @@ pub(super) struct Bound {
 }
 
 impl Population {
+    pub(super) fn worker_shape(&self, histories: u64, steps: u64) -> bool {
+        self.first_history == 0
+            && self.first_epoch == 0
+            && self.histories == histories
+            && self.epochs_per_history == steps
+            && self.words_per_epoch == 27
+            && matches!(self.encoding, Encoding::I128HexBe)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         let rows = self
             .histories

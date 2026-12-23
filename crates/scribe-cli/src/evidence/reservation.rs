@@ -302,6 +302,17 @@ impl Replay {
 }
 
 impl Contract {
+    pub(super) fn worker_resource(&self) -> Option<&str> {
+        self.resource.strip_prefix("worker-v1/")
+    }
+
+    pub(super) fn binds_worker(&self, hash: &str) -> bool {
+        self.worker_resource() == Some(hash)
+            && self.steps_per_epoch == 2
+            && matches!(self.schema, Version::V2)
+            && matches!(self.binding, Binding::AcceptedOutputSha256)
+    }
+
     pub fn validate(&self, manifest: &super::Manifest) -> Result<(), String> {
         let package = match self.schema {
             Version::Legacy => LEGACY_PACKAGE,
