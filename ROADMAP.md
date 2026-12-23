@@ -6,12 +6,10 @@ Keep a failure, an unanswered question and a checked theorem visible together.
 
 ## Current status
 
-The local build includes M0 through M4.1. The [reproduction guide](docs/evidence.md)
-walks through a passing calculation, four range-check proofs and a report
-that rejects a 100 ms latency target. The original R4 archive supports a
-comparison of recorded peaks. Independent comparison of the final outputs
-would require its missing candidate vectors. M4 captures a new run
-separately. The next release check is a second engineer's independent replay of the report.
+Scribe covers M0 through M4.1. M5 added a read-only [Theora viewer](https://github.com/LucidSamuel/theora/pull/2).
+The [M5.1 release replay](docs/release-replay.md) produces all six review
+cases from a trusted checkout or source archive. A separate reviewer should
+reproduce the results and document any differences before release.
 
 ## M0 · Consolidation
 
@@ -84,6 +82,14 @@ The [v2 output contract](docs/reservation-traces.md#output-labels-and-compatibil
 binds resource, encoding and count alongside the epoch, history and words.
 Preserve the original v1 reports for historical comparisons.
 
+## M5.1 · Release reproduction
+
+Recheck the pinned Horner inputs, compare a fresh extraction to the complete
+model and proof, and run Lean. Replay the historical latency case and five
+synthetic cases, keeping the reports separate from private receipts. Check
+the release archive in a fresh directory without Git or saved project builds.
+Record hosted CI, container tests and independent review separately.
+
 ## Research after this release
 
 * Freeze numerical regimes before selecting independent implementation changes
@@ -93,5 +99,5 @@ Preserve the original v1 reports for historical comparisons.
 * Extend the conditional Horner result one verified relationship at a time.
   Track the extractor, Rust implementation, compiled binary and recorded
   execution separately. Keep the existing axiom audit.
-* Have a second engineer reproduce the exported report from a clean checkout
-  before adding benchmark adapters or a Theora viewer.
+* Use independent replay feedback to improve the release instructions before
+  adding more benchmark adapters.

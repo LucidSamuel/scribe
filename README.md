@@ -19,6 +19,7 @@
 
 [The Scribe Book](book/src/introduction.md) ·
 [Getting Started](#getting-started) ·
+[Reproduce the release](docs/release-replay.md) ·
 [Usage](#usage) ·
 [Proven Gadgets](#proven-gadgets) ·
 [Architecture](docs/architecture.md) ·
