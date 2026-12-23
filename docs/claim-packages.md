@@ -91,6 +91,10 @@ Elaboration can execute code through imported syntax extensions. Receipts are
 local run records. Re-run verification with trusted inputs when consuming a
 receipt from elsewhere. The environment fingerprint covers local Lean
 sources, the Lake configuration, toolchain declaration and manifest.
+For trusted Lake projects, Scribe follows source file and directory symlinks
+and hashes each logical import path separately. A cycle or unresolved link
+in the scanned tree prevents fingerprinting. Keep linked targets immutable
+too. The root restriction on explicitly listed package artifacts still applies.
 Compiled dependencies and toolchain binaries remain trusted inputs.
 Pre/post checks reject observed input changes during verification. Keep the
 checkout immutable throughout the run.
