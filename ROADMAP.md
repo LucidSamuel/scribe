@@ -6,7 +6,7 @@ Keep a failure, an unanswered question and a checked theorem visible together.
 
 ## Current status
 
-Scribe covers M0 through M4.1. M5 added a read-only [Theora viewer](https://github.com/LucidSamuel/theora/pull/2).
+Scribe covers M0 through M4.1 and the M6 CPU worker example. M5 added a read-only [Theora viewer](https://github.com/LucidSamuel/theora/pull/2).
 The [M5.1 release replay](docs/release-replay.md) produces all six review
 cases from a trusted checkout or source archive. A separate reviewer should
 reproduce the results and document any differences before release.
@@ -69,8 +69,7 @@ next experiment remains separate work. See the [data contract](docs/evidence.md)
 The new seeded run checks 33,792 words over 128 epochs against an independent
 clear computation. Each recorded delivery is checked against the baseline
 Lean step function. The receiver covers final output delivery only.
-Future work should instrument an actual worker boundary and test recovery
-under process loss and concurrent access.
+M6 extends this check to a worker process and exercises recovery and competing callers on a single host.
 
 ## M4.1 · Recovery and evidence validation
 
@@ -89,6 +88,18 @@ model and proof, and run Lean. Replay the historical latency case and five
 synthetic cases, keeping the reports separate from private receipts. Check
 the release archive in a fresh directory without Git or saved project builds.
 Record hosted CI, container tests and independent review separately.
+
+## M6 · Local inference worker
+
+[Replay a trained CPU model](docs/inference-worker.md) from a separately
+selected plan. Compare complete predictions and accepted outputs, including
+a control in which the recorded and reference logits were changed together.
+The live harness races two workers for one SQLite ledger and kills processes
+before and after commit. The six M5.1 review cases remain separate.
+
+The next question is whether a reviewer can trust who made a recording,
+when it was made and which executable and device actually ran. Local replay
+does not establish those facts.
 
 ## Research after this release
 
