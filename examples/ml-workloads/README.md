@@ -11,16 +11,18 @@ full methodology, threat model, and trust boundaries.
 
 ## 1. Local Offline Validation (No GPU / No PyTorch Required)
 
-Run Scribe's deterministic Rust calibration, scheduler, performance, and triage
-pipeline locally:
+Run the Rust simulation locally. Scheduler savings use assigned costs,
+priorities from known labels, a cache seeded with safe controls and early
+cancellation. Performance samples are synthetic. Triage evaluates three
+predefined attempts on a simulated failure.
 
 ```sh
 cargo run -p scribe-cli -- workload calibrate --output /tmp/scribe-workload
+cargo run -p scribe-cli -- workload triage --output /tmp/scribe-triage
 ```
 
-Smoke-test the Python benchmark harness offline with zero third-party
-dependencies (verifies syntax and prints the 4-kernel × 20-mutant matrix and
-planned GPU regimes):
+Print a plan for all 20 variants across four kernels. Dry runs skip PyTorch
+and Triton imports and leave unprobed hardware availability fields null.
 
 ```sh
 python3 -m py_compile examples/ml-workloads/triton_workload_bench.py
@@ -49,8 +51,8 @@ python3 examples/ml-workloads/triton_workload_bench.py \
   --output workload-gpu-report.json
 ```
 
-If Triton is not installed on the GPU host (or when `--no-triton` is passed),
-the script falls back cleanly to PyTorch CUDA kernels and records
+If Triton fails to load on the GPU host, the harness warns and falls back
+to PyTorch CUDA kernels. Passing `--no-triton` skips the import. Both paths record
 `"backend": "pytorch+cuda"` in the report metadata.
 
 ## Useful Options
@@ -71,5 +73,5 @@ the script falls back cleanly to PyTorch CUDA kernels and records
 - `1`: Zero escapes, but one or more safe controls failed acceptance.
 - `2`: `ESCAPE ALARM` — one or more harmful mutants escaped the calibrated
   adversarial suite.
-- `3`: Missing runtime prerequisite (`torch` absent in `cpu`/`gpu` mode, or
+- `3`: Missing runtime prerequisite (`torch` absent or unloadable in `cpu`/`gpu` mode, or
   CUDA unavailable in `gpu` mode).

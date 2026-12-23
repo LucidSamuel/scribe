@@ -13,7 +13,8 @@ license.workspace = true
 description = "scribe::extract! — ragu circuit extraction as a plain cargo test"
 
 [dependencies]
-frontend-ragu = { path = "../frontend-ragu" }
+frontend-rust = { path = "../frontend-rust" }
+tempfile = "3"
 
 [dev-dependencies]
 circuit-ir = { path = "../circuit-ir" }

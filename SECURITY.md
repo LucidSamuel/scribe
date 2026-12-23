@@ -58,10 +58,38 @@ model request in a separate process when checking untrusted results. The
 [protocol pilot](benchmark/protocol-pilot/README.md) has a separate Docker-based
 candidate worker and verifier.
 
-`scribe foundry calibrate` also runs Forge on the host. Run it only with
-trusted projects and manifests. Staging excludes environment and credential
-files, and the CLI forwards a small set of toolchain variables to Forge. A
-temporary working directory does not restrict the project's system access.
+`scribe evidence verify` reads a data manifest and recalculates results using
+built-in operations. Keep the directory immutable during verification.
+Obtain the manifest from a trusted source before relying on its digests.
+Anyone who changes both a measurement and the manifest can supply a matching
+digest. Review the assumptions and the meaning of each comparison separately.
+
+Adding `--claim` requests a fresh Lean replay, as does `scribe claim coverage`.
+Use only a trusted claim package, artifact root and Lake project. Lake may
+write build artifacts. A receipt saved with `--receipt-out` can include local
+paths and build logs. Keep it private.
+
+For [authenticated captures](docs/execution-provenance.md), pin the public key
+and plan independently and retain the original reviewer challenge. Always
+supply those inputs and choose a verification mode when authentication is
+required. The unsigned workflow remains available for older packages.
+Keep private keys and the reviewer ledger outside the repository. Trust the
+collector environment and use a private persistent local filesystem. A copied
+or restored ledger can admit a replay. A signature does not attest a device,
+clock, process isolation or complete logging.
+
+The [reservation experiment](docs/reservation-traces.md) separates
+verification of a data package from candidate capture. Capture explicitly
+executes four Python modules from the one pinned public simulation archive.
+Use a trusted copy. Isolated Python imports do not sandbox code. Only
+synthetic public vectors belong in this fixture. Treat recorder identity,
+logging completeness and the runtime environment as separate assumptions.
+
+`scribe cargo calibrate` and `scribe foundry calibrate` execute Cargo and Forge
+on the host. Run them only with trusted projects and manifests. Staging excludes
+environment, key, and credential files, and both runners clear the inherited
+environment and forward only a minimal set of toolchain variables. A temporary
+working directory does not sandbox build scripts, proc macros, or test code.
 
 Scope cache directories to a trusted workspace and operator. For external
 evidence, independently rebuild and recheck it in an isolated environment

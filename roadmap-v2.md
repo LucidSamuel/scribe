@@ -1,3 +1,5 @@
+> Historical design record. See the [current release plan](ROADMAP.md) for active work.
+
 # Scribe v2 Roadmap
 
 Status: in progress (started 2026-06-17). This file is the durable, authoritative

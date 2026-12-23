@@ -1,0 +1,98 @@
+/* Bold section headers in sidebar */
+.chapter-item > div {
+    font-weight: bold;
+    color: var(--sidebar-fg);
+}
+
+/* Center mermaid diagrams */
+.mermaid {
+    text-align: center;
+}
+
+/* mdbook-admonish base styling */
+:is(.admonition) {
+    display: flow-root;
+    margin: 1.5625em 0;
+    padding: 0 1.2rem;
+    color: var(--fg);
+    page-break-inside: avoid;
+    background-color: var(--bg);
+    border: 0 solid black;
+    border-inline-start-width: 0.4rem;
+    border-radius: 0.2rem;
+    box-shadow: 0 0.2rem 1rem rgba(0, 0, 0, 0.05), 0 0 0.1rem rgba(0, 0, 0, 0.1);
+}
+
+:is(.admonition) > * {
+    box-sizing: border-box;
+}
+
+html :is(.admonition) > :last-child {
+    margin-bottom: 1.2rem;
+}
+
+:is(.admonition-title, summary.admonition-title) {
+    position: relative;
+    min-height: 3.4rem;
+    margin-block: 0;
+    margin-inline: -1.6rem -1.2rem;
+    padding-block: 0.7rem;
+    padding-inline: 1.6rem 1.2rem;
+    font-weight: 700;
+    background-color: rgba(68, 138, 255, 0.1);
+    display: flex;
+    align-items: center;
+    border-inline-start-width: 0.4rem;
+    border-inline-start-style: solid;
+    border-color: inherit;
+}
+
+:is(.admonition-title, summary.admonition-title) p {
+    margin: 0;
+}
+
+/* Rust theme color overrides */
+.rust :is(.admonition) {
+    background-color: #f5ede4;
+    color: #262625;
+}
+
+.rust :is(.admonition):is(.admonish-note) {
+    border-color: #6b8fb3;
+    background-color: #e8f0f7;
+}
+.rust :is(.admonish-note) > :is(.admonition-title, summary.admonition-title) {
+    background-color: #d5e4f0;
+}
+
+.rust :is(.admonition):is(.admonish-info) {
+    border-color: #5a94aa;
+    background-color: #e6f3f7;
+}
+.rust :is(.admonish-info) > :is(.admonition-title, summary.admonition-title) {
+    background-color: #d0e8f0;
+}
+
+.rust :is(.admonition):is(.admonish-tip, .admonish-important) {
+    border-color: #5a9a82;
+    background-color: #e8f5f0;
+}
+.rust :is(.admonish-tip, .admonish-important) > :is(.admonition-title, summary.admonition-title) {
+    background-color: #d5ebe5;
+}
+
+.rust :is(.admonition):is(.admonish-warning, .admonish-caution) {
+    border-color: #c07850;
+    background-color: #f7ede5;
+}
+.rust :is(.admonish-warning, .admonish-caution) > :is(.admonition-title, summary.admonition-title) {
+    background-color: #f0e0d0;
+}
+
+.rust :is(.admonition):is(.admonish-danger, .admonish-error) {
+    border-color: #b75555;
+    background-color: #f7e8e8;
+}
+.rust :is(.admonish-danger, .admonish-error) > :is(.admonition-title, summary.admonition-title) {
+    background-color: #ecd5d5;
+}

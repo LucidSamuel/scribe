@@ -661,6 +661,77 @@ pub(crate) fn render_foundry(report: &oracle_foundry::FoundryCalibrationReport) 
     out
 }
 
+/// Render a self-contained static HTML calibration report for `scribe cargo calibrate`.
+pub(crate) fn render_cargo(report: &oracle_cargo::CargoCalibrationReport) -> String {
+    let d = &report.discrimination;
+    let mut out = format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\"><title>Scribe / Cargo Mutation Calibration</title><style>{REPORT_CSS}</style></head><body><main><p class=\"eyebrow\">Scribe / Cargo Calibration</p><h1>Your tests are green.<br>Can they catch a bug?</h1><p class=\"intro\">Scribe wraps Rust (<code>cargo test</code>) as a mutation-calibrated oracle and measures its discrimination against planted cryptographic/semantic mutants and safe controls. Compile errors, zero-test runs, and timeouts remain UNDETERMINED, never false catches.</p>"
+    );
+    if d.has_escapes() {
+        let escaped: Vec<&str> = d.escaped.iter().map(|id| id.0.as_str()).collect();
+        write!(
+            out,
+            "<p class=\"alarm\">ESCAPE ALARM: {} harmful mutant(s) passed <code>cargo test</code> green: {}</p>",
+            escaped.len(),
+            escape(&escaped.join(", "))
+        )
+        .unwrap();
+    }
+    write!(
+        out,
+        "<p class=\"summary\"><strong>{}/{} harmful mutants caught · {}/{} safe controls accepted</strong><br>Escaped negatives: {}. Corpus: {}.</p>",
+        d.negatives_caught,
+        d.negatives_total,
+        d.positives_accepted,
+        d.positives_total,
+        d.escaped.len(),
+        escape(&report.corpus_version)
+    )
+    .unwrap();
+    for case in &report.cases {
+        let (class, badge) = match (case.expected_harmful, case.verdict.outcome()) {
+            (true, Outcome::Accept(_)) => ("refuted", "ESCAPE ALARM"),
+            (true, Outcome::Reject(_)) => ("safe", "Caught by cargo test"),
+            (false, Outcome::Accept(_)) => ("safe", "Safe control accepted"),
+            (false, Outcome::Reject(_)) => ("refuted", "Safe control rejected"),
+            (_, Outcome::Undetermined(_)) => ("unknown", "Undetermined"),
+        };
+        let role = if case.expected_harmful {
+            "Harmful mutant (expected REJECT)"
+        } else {
+            "Safe control (expected ACCEPT)"
+        };
+        write!(
+            out,
+            "<section class=\"case\"><header><h2>{}</h2><span class=\"badge {}\">{}</span></header><p class=\"metrics\">{} · {} ms</p><p>{}</p>",
+            escape(&case.id),
+            class,
+            badge,
+            role,
+            case.elapsed_ms,
+            escape(&case.description)
+        )
+        .unwrap();
+        let (summary, details): (&str, &[String]) = match case.verdict.outcome() {
+            Outcome::Accept(e) => (&e.summary, &e.details),
+            Outcome::Reject(e) => (&e.summary, &e.details),
+            Outcome::Undetermined(e) => (&e.summary, &[]),
+        };
+        write!(
+            out,
+            "<details open><summary>Cargo oracle outcome</summary><p>{}</p><ul>",
+            escape(summary)
+        )
+        .unwrap();
+        for detail in details {
+            write!(out, "<li><code>{}</code></li>", escape(detail)).unwrap();
+        }
+        out.push_str("</ul></details></section>");
+    }
+    out.push_str("</main></body></html>");
+    out
+}
+
 /// Render a self-contained static HTML report for `scribe workload calibrate`.
 pub(crate) fn render_workload_calibration(
     report: &oracle_workload::FullWorkloadCalibrationReport,
@@ -670,7 +741,9 @@ pub(crate) fn render_workload_calibration(
     let sched = &report.scheduler_efficiency;
     let perf = &report.perf_discrimination;
     let mut out = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\"><title>Scribe / ML Workload Validation</title><style>{REPORT_CSS}</style></head><body><main><p class=\"eyebrow\">Scribe / ML Workload Validation</p><h1>Your <code>allclose</code> passed.<br>Your training run still diverged.</h1><p class=\"intro\">Side-by-side calibration of a standard <code>randn</code> + <code>allclose(1e-2)</code> ML CI oracle against Scribe's 7-regime adversarial numerical oracle across RMSNorm, Tiled Online Softmax/FlashAttention, Block-Scaled FP8 GEMM, and Distributed Grad-Clip — plus tiered scheduler efficiency and statistical performance-regression calibration.</p>"
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\"><title>Scribe / ML Workload Validation</title><style>{REPORT_CSS}</style></head><body><main><p class=\"eyebrow\">Scribe / ML Workload Validation</p><h1>Numerical workload calibration</h1><p class=\"intro\">{} {}</p>",
+        escape(report.scope),
+        escape(report.scheduler_basis),
     );
     if !naive.escaped.is_empty() {
         write!(
@@ -686,7 +759,7 @@ pub(crate) fn render_workload_calibration(
     }
     write!(
         out,
-        "<p class=\"summary\"><strong>Numerical:</strong> Calibrated {}/{} caught, {}/{} safe accepted (vs. Naive {}/{} caught, {} escapes)<br><strong>Scheduler:</strong> {} ms saved ({:.1}% compute reduction, {:.2}x signal/compute-sec gain)<br><strong>Statistical Perf Oracle:</strong> {}/{} regressions caught, {}/{} safe accepted, noisy-jitter control = <code>{}</code></p>",
+        "<p class=\"summary\"><strong>Numerical:</strong> Calibrated {}/{} caught, {}/{} safe accepted (vs. Naive {}/{} caught, {} escapes)<br><strong>Modeled scheduler savings:</strong> {} ms saved ({:.1}% compute reduction, {:.2}x signal/compute-sec gain)<br><strong>Statistical Perf Oracle:</strong> {}/{} regressions caught, {}/{} safe accepted, noisy-jitter control = <code>{}</code></p>",
         cal.negatives_caught,
         cal.negatives_total,
         cal.positives_accepted,
@@ -750,12 +823,13 @@ pub(crate) fn render_workload_calibration(
 pub(crate) fn render_workload_triage(dossier: &oracle_workload::triage::TriageDossier) -> String {
     use oracle_workload::triage::{PatchVerdict, TriageStatus};
     let (status_class, status_label) = match dossier.final_status {
-        TriageStatus::Resolved => ("safe", "RESOLVED (VERIFIED FIX)"),
+        TriageStatus::Resolved => ("safe", "RESOLVED (FIXTURE)"),
         TriageStatus::Escalated => ("unknown", "ESCALATED"),
     };
     let mut out = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\"><title>Scribe / Workload Triage Dossier</title><style>{REPORT_CSS}</style></head><body><main><p class=\"eyebrow\">Scribe / Agentic Workload Triage</p><h1>{}</h1><p><span class=\"badge {status_class}\">{status_label}</span></p><p class=\"metrics\">Kernel: <code>{}</code> · Seal SHA-256: <code>{}</code></p>",
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\"><title>Scribe / Workload Triage Dossier</title><style>{REPORT_CSS}</style></head><body><main><p class=\"eyebrow\">Scribe / Workload Triage</p><h1>{}</h1><p>{}</p><p><span class=\"badge {status_class}\">{status_label}</span></p><p class=\"metrics\">Kernel: <code>{}</code> · Seal SHA-256: <code>{}</code></p>",
         escape(&dossier.incident_id),
+        escape(dossier.scope.as_deref().unwrap_or("Scope unspecified")),
         escape(dossier.kernel.as_str()),
         escape(&dossier.sealed_sha256)
     );
@@ -781,7 +855,7 @@ pub(crate) fn render_workload_triage(dossier: &oracle_workload::triage::TriageDo
     for eval in &dossier.attempts {
         let (class, badge, detail) = match &eval.verdict {
             PatchVerdict::Accept { summary } => {
-                ("safe", "ACCEPTED FIX".to_string(), summary.clone())
+                ("safe", "ACCEPTED ATTEMPT".to_string(), summary.clone())
             }
             PatchVerdict::Reject {
                 reason,
@@ -873,5 +947,41 @@ mod tests {
     #[test]
     fn escaping_covers_attribute_delimiters() {
         assert_eq!(escape("<&>\"'"), "&lt;&amp;&gt;&quot;&#39;");
+    }
+
+    #[test]
+    fn render_cargo_escapes_dynamic_text_and_includes_csp() {
+        let disc = scribe_core::DiscriminationReport {
+            corpus_version: "xss-<script>".into(),
+            negatives_caught: 0,
+            negatives_total: 1,
+            escaped: vec!["<img onerror=1>".into()],
+            positives_accepted: 1,
+            positives_total: 1,
+        };
+        let report = oracle_cargo::CargoCalibrationReport {
+            schema_version: 1,
+            corpus_version: disc.corpus_version.clone(),
+            discrimination: disc.clone(),
+            cases: vec![oracle_cargo::MutantCaseReport {
+                id: "<img onerror=1>".into(),
+                description: "<b>desc</b>".into(),
+                expected_harmful: true,
+                elapsed_ms: 42,
+                verdict: scribe_core::Verdict::new(
+                    Outcome::Accept(scribe_core::Evidence {
+                        summary: "<script>alert(1)</script>".into(),
+                        details: vec!["detail & \"quote\"".into()],
+                    }),
+                    scribe_core::Discrimination::Measured(disc),
+                ),
+            }],
+        };
+        let html = render_cargo(&report);
+        assert!(html.contains("Content-Security-Policy"));
+        assert!(!html.contains("<script>"));
+        assert!(!html.contains("<img onerror=1>"));
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(html.contains("ESCAPE ALARM"));
     }
 }

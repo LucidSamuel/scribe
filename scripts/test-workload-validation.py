@@ -4,17 +4,19 @@
 Run after `cargo build -p scribe-cli`.
 """
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
 binary = str(root / "target/debug/scribe")
 
 
-def run(cmd, *, expect=0):
+def run(cmd, *, expect=0, env=None):
     completed = subprocess.run(
-        cmd, cwd=root, capture_output=True, text=True, timeout=300
+        cmd, cwd=root, env=env, capture_output=True, text=True, timeout=300
     )
     assert completed.returncode == expect, (
         cmd,
@@ -30,7 +32,7 @@ def main():
         base = Path(tmp)
 
         cal_dir = base / "calibrate"
-        run([binary, "workload", "calibrate", "--output", str(cal_dir)])
+        calibration = run([binary, "workload", "calibrate", "--output", str(cal_dir)])
         report = json.loads((cal_dir / "report.json").read_text())
         naive = report["numerical"]["naive_discrimination"]
         cal = report["numerical"]["calibrated_discrimination"]
@@ -41,46 +43,62 @@ def main():
         assert "Undetermined" in report["perf_noisy_jitter_outcome"]
         html = (cal_dir / "report.html").read_text()
         assert "NAIVE CI ESCAPE ALARM" in html
+        assert "simulation" in report["scope"]
+        assert "Modeled savings" in report["scheduler_basis"]
+        for rendered in (calibration.stdout, html):
+            assert report["scope"] in rendered
+            assert report["scheduler_basis"] in rendered
         print(
             f"PASS workload calibrate (naive escaped {len(naive['escaped'])}/16, calibrated caught 16/16)",
             flush=True,
         )
 
-        triage_dir = base / "triage"
-        run([
-            binary, "workload", "triage",
-            "--mutant", "flash-attn-missing-tail-mask",
-            "--output", str(triage_dir),
-        ])
-        dossier = json.loads((triage_dir / "dossier.json").read_text())
-        assert dossier["final_status"] == "resolved", dossier
-        assert dossier["minimal_repro"]["shape"]["seq_len"] < dossier["initial_case"]["shape"]["seq_len"]
-        assert len(dossier["attempts"]) == 3
-        triage_html = (triage_dir / "report.html").read_text()
-        assert "REWARD-HACK" in triage_html
-        assert "RESOLVED (VERIFIED FIX)" in triage_html
-        print("PASS workload triage (delta-debug shrink + reward-hack rejection + resolved)", flush=True)
+        harmful = [entry["mutant_id"] for entry in report["numerical"]["entries"]
+                   if entry["expected_harmful"]]
+        assert len(set(harmful)) == 16
+        for mutant in harmful:
+            triage_dir = base / mutant
+            result = run([
+                binary, "workload", "triage", "--mutant", mutant,
+                "--output", str(triage_dir),
+            ])
+            dossier = json.loads((triage_dir / "dossier.json").read_text())
+            assert dossier["final_status"] == "resolved", mutant
+            assert len(dossier["attempts"]) == 3, mutant
+            assert "predefined" in dossier["scope"] and "simulation" in dossier["scope"]
+            triage_html = (triage_dir / "report.html").read_text()
+            assert dossier["scope"] in result.stdout and dossier["scope"] in triage_html
+            assert "REWARD-HACK" in triage_html
+            assert "RESOLVED (FIXTURE)" in triage_html
+            if mutant == "flash-attn-missing-tail-mask":
+                assert dossier["minimal_repro"]["shape"]["seq_len"] < dossier["initial_case"]["shape"]["seq_len"]
+            if mutant == "fp8-gemm-zero-block-nan":
+                init_diff = dossier["shrink_trace"]["initial_diff"]
+                assert init_diff["max_abs_err"] == "Infinity", init_diff
+                assert init_diff["worst_got"] == "NaN", init_diff
+        print("PASS workload triage (16 fixtures, shrink, patch checks, non-finite JSON)", flush=True)
 
-        nan_triage_dir = base / "triage-nan"
-        run([
-            binary, "workload", "triage",
-            "--mutant", "fp8-gemm-zero-block-nan",
-            "--output", str(nan_triage_dir),
-        ])
-        nan_dossier = json.loads((nan_triage_dir / "dossier.json").read_text())
-        assert nan_dossier["final_status"] == "resolved", nan_dossier
-        init_diff = nan_dossier["shrink_trace"]["initial_diff"]
-        assert init_diff["max_abs_err"] == "Infinity", init_diff
-        assert init_diff["worst_got"] == "NaN", init_diff
-        print("PASS workload triage non-finite JSON serialization (fp8-gemm-zero-block-nan)", flush=True)
-
+        # A broken binary installation can raise OSError even when torch is present.
+        # Leave a marker so an eager import cannot pass by swallowing the error.
+        marker = base / "imported"
+        for module in ("torch", "triton"):
+            (base / f"{module}.py").write_text(
+                f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
+                "raise OSError('incompatible architecture')\n"
+            )
+        env = dict(os.environ, PYTHONPATH=str(base))
         dry_out = base / "gpu-dry-run.json"
-        run([
-            "python3", "examples/ml-workloads/triton_workload_bench.py",
-            "--mode", "dry-run", "--output", str(dry_out),
-        ])
-        assert dry_out.is_file()
-        print("PASS triton_workload_bench.py --mode dry-run", flush=True)
+        bench = [sys.executable, "examples/ml-workloads/triton_workload_bench.py"]
+        run([*bench, "--mode", "dry-run", "--output", str(dry_out)], env=env)
+        assert not marker.exists()
+        plan = json.loads(dry_out.read_text())
+        assert plan["mode"] == "dry-run" and plan["hardware"]["backend"] == "dry-run"
+        assert len(plan["kernels"]) == 4
+        for mode in ("cpu", "gpu"):
+            failed = run([*bench, "--mode", mode], expect=3, env=env)
+            assert marker.is_file() and "incompatible architecture" in failed.stderr
+            assert "Cannot load PyTorch" in failed.stderr
+        print("PASS GPU plan without optional imports and execution diagnostics", flush=True)
 
 
 if __name__ == "__main__":

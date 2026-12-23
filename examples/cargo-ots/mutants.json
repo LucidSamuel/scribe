@@ -1,0 +1,45 @@
+{
+  "corpus_version": "cargo-ots-v1",
+  "mutants": [
+    {
+      "id": "safe-equivalent-sum-accumulator",
+      "description": "Safe semantic-preserving refactor of the WOTS+C digit-sum check using fold",
+      "file": "src/lib.rs",
+      "target": "let sum: u16 = digits.iter().map(|&d| d as u16).sum();",
+      "replacement": "let sum: u16 = digits.iter().fold(0u16, |acc, &d| acc + d as u16);",
+      "expected_harmful": false
+    },
+    {
+      "id": "harmful-drop-wots-c-digit-sum-check",
+      "description": "Skip WOTS+C fixed digit-sum verification in verify(), enabling trivial chain-advance forgery",
+      "file": "src/lib.rs",
+      "target": "if !valid_wots_c_digits(digits) {\n        return false;\n    }",
+      "replacement": "if digits.iter().any(|&d| d > MAX_STEP) {\n        return false;\n    }",
+      "expected_harmful": true
+    },
+    {
+      "id": "harmful-accept-trailing-sig-bytes",
+      "description": "Allow signatures longer than canonical SIG_LEN bytes (malleable encoding)",
+      "file": "src/lib.rs",
+      "target": "if sig_bytes.len() != SIG_LEN {",
+      "replacement": "if sig_bytes.len() < SIG_LEN {",
+      "expected_harmful": true
+    },
+    {
+      "id": "harmful-drop-adrs-layer-domain-sep",
+      "description": "Zero out ADRS layer byte during serialization, collapsing cross-layer domain separation",
+      "file": "src/lib.rs",
+      "target": "out[0] = self.layer;",
+      "replacement": "out[0] = 0;",
+      "expected_harmful": true
+    },
+    {
+      "id": "harmful-drop-pk-seed-binding",
+      "description": "Omit pk_seed from tweakable hash F, breaking multi-target 160-bit security while keeping single-key sign/verify functional",
+      "file": "src/lib.rs",
+      "target": "compress_160(0x01, pk_seed, &adrs_bytes, x)",
+      "replacement": "compress_160(0x01, &[0u8; N], &adrs_bytes, x)",
+      "expected_harmful": true
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "experiment": "CPU next-character inference with committed output delivery",
+  "input": {
+    "path": "measurements.json",
+    "sha256": "daa96fead7d2e2efccd25a5b199610cb0fcc35b3f82089453cee0318a7680b0c"
+  },
+  "worker_plan_sha256": "b20749de75b90daadadd7a6aa5eb473cebe74cae953017befa61c88ef315821c",
+  "claim_id": "reservation-at-most-once",
+  "claim_sha256": "b50d62a9c4f27343ddf5df13d0bf30a161db13168d3002661cd122efb8e76f26",
+  "population": {
+    "first_history": 0,
+    "histories": 8,
+    "first_epoch": 0,
+    "epochs_per_history": 8,
+    "words_per_epoch": 27,
+    "encoding": "i128_hex_be"
+  },
+  "reservation": {
+    "schema": "scribe-reservation-v2",
+    "resource": "worker-v1/b20749de75b90daadadd7a6aa5eb473cebe74cae953017befa61c88ef315821c",
+    "steps_per_epoch": 2,
+    "binding": "accepted_output_sha256"
+  },
+  "checks": [
+    {
+      "id": "logit_mismatches",
+      "operation": "word_mismatches",
+      "unit": "words",
+      "expected": 0,
+      "expected_samples": 1728
+    }
+  ],
+  "assumptions": [
+    "Trusted external plan and local recorder. SQLite file retained across restarts."
+  ],
+  "limitations": [
+    "Small trained integer character model. CPU times exclude IPC and database commits.",
+    "No attestation, confidentiality, production speed or cross-run freshness claim."
+  ]
+}

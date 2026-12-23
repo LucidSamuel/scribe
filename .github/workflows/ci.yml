@@ -53,6 +53,10 @@ jobs:
         run: |
           cargo build --locked -p scribe-cli
           python3 scripts/test-workload-validation.py
+      - name: Smoke test the release binary
+        run: |
+          cargo build --locked --release -p scribe-cli
+          target/release/scribe evidence verify examples/evidence/latency
 
   lean:
     name: Lean proofs and artifact bindings
@@ -72,28 +76,37 @@ jobs:
       - name: Build claim verifier and run kernel rejection tests
         run: |
           cargo build --locked -p scribe-cli
-          python3 scripts/test-claim-verification.py
-      - name: Check pinned Orchard model and accounting
+          python3 scripts/test-coverage.py
+          python3 scripts/test-mixed-ledger.py
+      - name: Replay claim regressions from a Git-free source ZIP
         run: |
-          python3 scripts/generate-orchard-constants.py --check
-          python3 scripts/audit-orchard-accounting.py
+          snapshot=$(mktemp -d)
+          git archive --format=zip -o "$snapshot/source.zip" HEAD
+          unzip -q "$snapshot/source.zip" -d "$snapshot/tree"
+          mkdir -p "$snapshot/tree/target/debug" "$snapshot/tree/lean/.lake"
+          cp target/debug/scribe "$snapshot/tree/target/debug/"
+          cp -a lean/.lake/packages "$snapshot/tree/lean/.lake/"
+          cd "$snapshot/tree"
+          test ! -e .git
+          (cd lean && lake build)
+          python3 scripts/test-claim-verification.py
+      - name: Replay reservation and independently check the R4 measurement record
+        run: python3 scripts/test-evidence.py --with-lean
+      - name: Replay the recorded CPU inference worker and reject paired substitutions
+        run: python3 scripts/test-worker.py --with-lean
+      - name: Verify the signed CPU capture and reject evidence substitutions
+        run: python3 scripts/test-provenance.py --with-lean
+      - name: Check the recovery proof against a reopening mutation
+        run: python3 scripts/test-reservation-proof.py
+      - name: Compare SQLite traces with Lean and verify complete synthetic candidates
+        run: python3 scripts/test-reservation.py --with-lean
+      - name: Seal and verify the example claim packages
+        run: |
           target/debug/scribe claim seal --package examples/claims/package.json --root examples/claims
           target/debug/scribe claim verify --package examples/claims/poseidon-sbox.json --root . --lake-dir lean
           target/debug/scribe claim verify --package examples/claims/range-check-8bit.json --root . --lake-dir lean
-          target/debug/scribe claim verify --package examples/claims/orchard-model.json --root . --lake-dir lean
-          target/debug/scribe claim verify --package examples/claims/orchard-accounting.json --root . --lake-dir lean
-      - name: Fetch pinned organizer reference
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          repository: Layr-Labs/hash-smash-pareto
-          ref: 4ae50b1f4dcc5e0504430e5ba47077b4657575e8
-          path: .local/organizer-reference
-          persist-credentials: false
-      - name: Compare Orchard with the pinned organizer reference
-        run: python3 scripts/test-orchard-reference.py --organizer-root .local/organizer-reference
       - name: Check Butterfly witnesses and rejection controls
         run: |
-          cargo build --locked -p scribe-cli
           python3 scripts/test-butterfly.py
           python3 scripts/test-cross-ecosystem.py
       - name: Check exact protocol corpus statements

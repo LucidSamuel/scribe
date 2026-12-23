@@ -8,7 +8,7 @@
 //!                  spec = "out0 = 0 ∨ out0 = 1");
 //! ```
 //!
-//! Each invocation expands to a `#[test]` that runs `frontend-ragu` over the
+//! Each invocation expands to a `#[test]` that runs `frontend-rust` over the
 //! circuit and writes the extracted `CircuitIR` JSON to
 //! `target/scribe/<name>.json`. Extraction becomes something that happens
 //! automatically when the user runs the test suite they already have — no
@@ -20,7 +20,7 @@
 
 /// Re-exported so the macro expansion resolves through `$crate` regardless of
 /// what the user's crate imports.
-pub use frontend_ragu;
+pub use frontend_rust;
 
 /// Resolve where `target/scribe/` lives: `$CARGO_TARGET_DIR` when set,
 /// otherwise the nearest `target/` directory at or above the crate root
@@ -42,6 +42,21 @@ pub fn scribe_out_dir(manifest_dir: &str) -> std::path::PathBuf {
         }
     };
     target.join("scribe")
+}
+
+/// Write beside the destination so parallel extractions publish complete files
+/// with one rename. A reader that already opened the old file can finish it.
+#[doc(hidden)]
+pub fn publish_json(path: &std::path::Path, json: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = path.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "missing output directory")
+    })?;
+    std::fs::create_dir_all(dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    writeln!(file, "{json}")?;
+    file.persist(path)?;
+    Ok(())
 }
 
 /// Expand to a `#[test]` that extracts `$circuit` (over field `$field`) into
@@ -74,20 +89,18 @@ macro_rules! extract {
         #[test]
         fn $name() {
             let circuit = $circuit;
-            let opts = $crate::frontend_ragu::ExtractOptions {
+            let opts = $crate::frontend_rust::ExtractOptions {
                 name: ::core::stringify!($name).replace('_', "-"),
                 soundness_spec: $spec,
                 hypotheses: ::std::vec::Vec::new(),
                 source: ::std::format!("{}:{} (scribe extract!)", ::core::file!(), ::core::line!()),
             };
-            let ir = $crate::frontend_ragu::extract_circuit::<$field, _>(&circuit, &opts)
+            let ir = $crate::frontend_rust::extract_circuit::<$field, _>(&circuit, &opts)
                 .unwrap_or_else(|e| ::core::panic!("scribe extract! failed: {e}"));
             let json = ir.to_json().expect("CircuitIR serializes");
             let dir = $crate::scribe_out_dir(::core::env!("CARGO_MANIFEST_DIR"));
-            ::std::fs::create_dir_all(&dir)
-                .unwrap_or_else(|e| ::core::panic!("cannot create {}: {e}", dir.display()));
             let path = dir.join(::core::concat!(::core::stringify!($name), ".json"));
-            ::std::fs::write(&path, ::std::format!("{json}\n"))
+            $crate::publish_json(&path, &json)
                 .unwrap_or_else(|e| ::core::panic!("cannot write {}: {e}", path.display()));
             ::std::eprintln!("[scribe extract!] wrote {}", path.display());
         }
@@ -96,6 +109,21 @@ macro_rules! extract {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn replacing_output_preserves_an_open_reader() {
+        use std::io::Read;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("scribe/circuit.json");
+        super::publish_json(&path, "[1]").unwrap();
+        let mut reader = std::fs::File::open(&path).unwrap();
+        super::publish_json(&path, "[2]").unwrap();
+
+        let mut prior = String::new();
+        reader.read_to_string(&mut prior).unwrap();
+        assert_eq!(prior, "[1]\n");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "[2]\n");
+    }
+
     #[test]
     fn out_dir_finds_workspace_target() {
         // This crate lives in a workspace whose target/ is two levels up; the

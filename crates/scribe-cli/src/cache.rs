@@ -129,20 +129,36 @@ pub fn lookup(dir: &Path, fp: &str) -> Option<CacheRecord> {
 /// invalid the moment any of these change — a different Mathlib revision or
 /// an edited `Audit.lean` re-opens the question the kernel answered.
 pub fn environment_fingerprint(lake_dir: &str) -> io::Result<String> {
+    environment_fingerprint_inner(lake_dir, true)
+}
+
+/// Fingerprint of the Lake project's immutable source inputs (`lean-toolchain`,
+/// `lakefile.toml`, and local `.lean` files, excluding `lake-manifest.json`
+/// which `lake build` may materialize on a fresh external project's first run).
+pub fn sources_fingerprint(lake_dir: &str) -> io::Result<String> {
+    environment_fingerprint_inner(lake_dir, false)
+}
+
+fn environment_fingerprint_inner(lake_dir: &str, include_manifest: bool) -> io::Result<String> {
     let lake = Path::new(lake_dir);
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
 
-    for meta in ["lean-toolchain", "lakefile.toml", "lake-manifest.json"] {
+    let meta_files: &[&str] = if include_manifest {
+        &["lean-toolchain", "lakefile.toml", "lake-manifest.json"]
+    } else {
+        &["lean-toolchain", "lakefile.toml"]
+    };
+    for meta in meta_files {
         let p = lake.join(meta);
         match std::fs::read(&p) {
-            Ok(bytes) => entries.push((meta.to_string(), bytes)),
+            Ok(bytes) => entries.push(((*meta).to_string(), bytes)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
     }
 
     let mut lean_files: Vec<PathBuf> = Vec::new();
-    collect_lean_sources(lake, &mut lean_files)?;
+    collect_lean_sources(lake, lake, &mut Vec::new(), &mut lean_files)?;
     for p in lean_files {
         let rel = p
             .strip_prefix(lake)
@@ -164,25 +180,48 @@ pub fn environment_fingerprint(lake_dir: &str) -> io::Result<String> {
     Ok(hex(&hasher.finalize()))
 }
 
-fn collect_lean_sources(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Ok(());
-    };
-    for entry in entries.flatten() {
+fn collect_lean_sources(
+    root: &Path,
+    dir: &Path,
+    ancestors: &mut Vec<PathBuf>,
+    out: &mut Vec<PathBuf>,
+) -> io::Result<()> {
+    // Track only the active chain. Two aliases for the same directory are
+    // distinct Lean module paths and must both contribute to the fingerprint.
+    let canonical = dir.canonicalize()?;
+    if ancestors.contains(&canonical) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("cycle in Lean source directories at {}", dir.display()),
+        ));
+    }
+    ancestors.push(canonical);
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
         let path = entry.path();
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if path.is_dir() {
-            // Bench/ holds per-run generated scaffolds and probes; .lake and
-            // lakefile caches are build products, not proof sources.
-            if name == "Bench" || name.starts_with('.') {
-                continue;
-            }
-            collect_lean_sources(&path, out)?;
-        } else if path.extension().is_some_and(|e| e == "lean") {
+        let lean = path.extension().is_some_and(|e| e == "lean");
+        // Skip build/VCS directories and Scribe scratch paths, but retain
+        // legitimate external Bench directories and hidden Lean source files.
+        let hidden = entry.file_name().to_string_lossy().starts_with('.');
+        if (hidden && !lean)
+            || path == root.join("ZkGadgets/Bench")
+            || path == root.join("ZkGadgets/Evidence")
+        {
+            continue;
+        }
+        let mut kind = entry.file_type()?;
+        if kind.is_symlink() {
+            // Follow both file and directory links. Unresolved targets must
+            // prevent cache hits rather than silently disappear from the input.
+            kind = std::fs::metadata(&path)?.file_type();
+        }
+        if kind.is_dir() && !hidden {
+            collect_lean_sources(root, &path, ancestors, out)?;
+        } else if kind.is_file() && lean {
             out.push(path);
         }
     }
+    ancestors.pop();
     Ok(())
 }
 
@@ -456,6 +495,64 @@ mod tests {
             environment_fingerprint(lake.to_str().unwrap()).unwrap()
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_sources_invalidate_existing_verdicts() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let lake = fake_lake(root);
+        let project = lake.to_str().unwrap();
+        let artifact = root.join("Proof.lean");
+        std::fs::write(&artifact, "theorem t : True := trivial").unwrap();
+        let library = root.join("Library");
+        std::fs::create_dir(&library).unwrap();
+        let direct = root.join("Direct.lean");
+        let nested = library.join("Nested.lean");
+        std::fs::write(&direct, "-- direct").unwrap();
+        std::fs::write(&nested, "-- nested").unwrap();
+        symlink(&direct, lake.join("Direct.lean")).unwrap();
+        symlink(&library, lake.join("Linked")).unwrap();
+        // Two logical import paths to the same directory are not a cycle.
+        symlink(&library, lake.join("Alias")).unwrap();
+        for file in [direct, nested] {
+            let sources = sources_fingerprint(project).unwrap();
+            record_verdict(
+                root,
+                &ir(),
+                CachedVerdict::Sound,
+                artifact.to_str().unwrap(),
+                "test",
+                project,
+                None,
+                audits(),
+            )
+            .unwrap();
+            let record = lookup(root, &fingerprint(&ir())).unwrap();
+            verify_hit(&record, project).unwrap();
+            std::fs::write(file, "-- changed").unwrap();
+            assert!(verify_hit(&record, project).is_err());
+            assert_ne!(sources, sources_fingerprint(project).unwrap());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_cycles_and_missing_targets_prevent_fingerprinting() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let lake = fake_lake(tmp.path());
+        let project = lake.to_str().unwrap();
+        let link = lake.join("ZkGadgets/Loop");
+        symlink("..", &link).unwrap();
+        assert!(environment_fingerprint(project).is_err());
+        assert!(sources_fingerprint(project).is_err());
+        std::fs::remove_file(link).unwrap();
+        symlink("Absent.lean", lake.join("Missing.lean")).unwrap();
+        assert!(environment_fingerprint(project).is_err());
+        assert!(sources_fingerprint(project).is_err());
     }
 
     #[test]

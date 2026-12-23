@@ -62,12 +62,50 @@ pub struct ClaimPackage {
     pub claim_id: String,
     pub source_revision: String,
     pub toolchain: String,
+    #[serde(deserialize_with = "unique_map")]
     pub parameters: BTreeMap<String, String>,
     /// Includes target profile, dependencies, proof sources, logs, and measurements.
+    #[serde(deserialize_with = "unique_map")]
     pub artifacts: BTreeMap<String, Artifact>,
     pub propositions: Vec<Proposition>,
     pub heuristics: Vec<Heuristic>,
     pub cost_ledger: Vec<CostEntry>,
+}
+
+// Struct fields already reject duplicates. Map keys must also be unique
+// after JSON escape decoding, before canonical serialization or sealing.
+fn unique_map<'de, D, V>(deserializer: D) -> Result<BTreeMap<String, V>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    V: Deserialize<'de>,
+{
+    struct Unique<V>(std::marker::PhantomData<V>);
+    impl<'de, V: Deserialize<'de>> serde::de::Visitor<'de> for Unique<V> {
+        type Value = BTreeMap<String, V>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an object with unique keys")
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut entries = BTreeMap::new();
+            while let Some(key) = map.next_key::<String>()? {
+                match entries.entry(key) {
+                    std::collections::btree_map::Entry::Vacant(slot) => {
+                        slot.insert(map.next_value()?);
+                    }
+                    std::collections::btree_map::Entry::Occupied(_) => {
+                        return Err(serde::de::Error::custom("duplicate claim map key"));
+                    }
+                }
+            }
+            Ok(entries)
+        }
+    }
+    deserializer.deserialize_map(Unique(std::marker::PhantomData))
 }
 
 /// Cannot be deserialized or constructed by callers without validation.
@@ -75,6 +113,13 @@ pub struct ClaimPackage {
 pub struct SealedPackage {
     package: ClaimPackage,
     package_sha256: String,
+}
+
+impl SealedPackage {
+    /// Digest of the checked package content, independent of any replay run.
+    pub fn package_sha256(&self) -> &str {
+        &self.package_sha256
+    }
 }
 
 fn sha256(bytes: &[u8]) -> String {
@@ -110,6 +155,28 @@ fn exact_quantity(s: &str) -> bool {
         && (parts.len() == 1 || parts[1].bytes().any(|b| b != b'0'))
 }
 
+impl Artifact {
+    /// Resolve a local artifact below a canonical package root, including symlinks.
+    /// Callers must keep the tree immutable while reading it.
+    pub fn resolve(&self, id: &str, root: &Path) -> std::io::Result<std::path::PathBuf> {
+        let path = Path::new(&self.path);
+        if self.path.is_empty() || !path.components().all(|c| matches!(c, Component::Normal(_))) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("artifact {id}: expected a relative path without traversal"),
+            ));
+        }
+        let resolved = fs::canonicalize(root.join(path))?;
+        if !resolved.starts_with(root) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("artifact {id} escapes package root"),
+            ));
+        }
+        Ok(resolved)
+    }
+}
+
 impl ClaimPackage {
     /// Validate metadata and re-hash every artifact beneath root, rejecting escapes.
     /// This does not run Lean, execute candidates, or establish a cost bound.
@@ -134,19 +201,9 @@ impl ClaimPackage {
         let root = fs::canonicalize(root).map_err(|e| e.to_string())?;
         for (id, artifact) in &self.artifacts {
             required(id, "artifact ID")?;
-            let path = Path::new(&artifact.path);
-            if artifact.path.is_empty()
-                || !path.components().all(|c| matches!(c, Component::Normal(_)))
-            {
-                return Err(format!(
-                    "artifact {id}: expected a relative path without traversal"
-                ));
-            }
-            let resolved =
-                fs::canonicalize(root.join(path)).map_err(|e| format!("artifact {id}: {e}"))?;
-            if !resolved.starts_with(&root) {
-                return Err(format!("artifact {id} escapes package root"));
-            }
+            let resolved = artifact
+                .resolve(id, &root)
+                .map_err(|e| format!("artifact {id}: {e}"))?;
             let bytes = fs::read(&resolved).map_err(|e| format!("artifact {id}: {e}"))?;
             if sha256(&bytes) != artifact.sha256 {
                 return Err(format!("artifact {id}: SHA-256 mismatch"));

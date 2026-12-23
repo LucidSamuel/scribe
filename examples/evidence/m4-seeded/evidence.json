@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "experiment": "M4 synthetic seeded rerun with SQLite output delivery",
+  "input": {
+    "path": "measurements.json",
+    "sha256": "461fcb53eb61b282020260637950597c8b3d444ee98e43f159d3ac22b70bd59a"
+  },
+  "claim_id": "reservation-at-most-once",
+  "claim_sha256": "b50d62a9c4f27343ddf5df13d0bf30a161db13168d3002661cd122efb8e76f26",
+  "population": {
+    "first_history": 0,
+    "histories": 64,
+    "first_epoch": 500000,
+    "epochs_per_history": 2,
+    "words_per_epoch": 264,
+    "encoding": "u128_hex_be"
+  },
+  "reservation": {
+    "schema": "scribe-reservation-v2",
+    "resource": "synthetic-final-output",
+    "steps_per_epoch": 8,
+    "binding": "accepted_output_sha256"
+  },
+  "checks": [
+    {
+      "id": "final_vector_mismatches",
+      "operation": "word_mismatches",
+      "expected_samples": 33792,
+      "expected": 0,
+      "unit": "words"
+    }
+  ],
+  "assumptions": [
+    "One serialized SQLite receiver per epoch. Each restart closes and reopens its database.",
+    "Words are 8 hidden values followed by 16 layers of 16 state values in row-major order."
+  ],
+  "limitations": [
+    "New deterministic CPU simulation using public seeds. The historical R4 outputs remain unavailable.",
+    "The receiver gates final output delivery only. No worker, privacy, speed or hardware claim."
+  ]
+}

@@ -261,13 +261,14 @@ pub fn run_refute(args: RefuteArgs) {
     });
 
     let lake_dir = resolve_lake_dir(args.lake_dir.as_deref());
+    let scratch_nonce = unique_scratch_nonce();
     let out_path = args.output.clone().unwrap_or_else(|| {
         let sanitized: String = gadget
             .name
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect();
-        format!("{lake_dir}/ZkGadgets/Bench/Refute{sanitized}.lean")
+        format!("{lake_dir}/ZkGadgets/Bench/Refute{sanitized}_{scratch_nonce}.lean")
     });
     if let Some(parent) = Path::new(&out_path).parent() {
         let _ = fs::create_dir_all(parent);
@@ -305,7 +306,7 @@ pub fn run_refute(args: RefuteArgs) {
 
     let config = SessionConfig {
         lean_file: out_path.clone(),
-        lake_dir,
+        lake_dir: lake_dir.clone(),
         max_iterations: args.max_iters,
         system_prompt,
         transcript: args.transcript.clone(),
@@ -317,6 +318,17 @@ pub fn run_refute(args: RefuteArgs) {
 
     match result {
         SessionResult::Proven { iterations } => {
+            if let Err(why) = bind_and_audit_possibly_external(
+                &gadget,
+                &out_path,
+                &lake_dir,
+                crate::check::BindTarget::Refutation { prime },
+            ) {
+                eprintln!(
+                    "[scribe] error: refusing unverified refutation — binding probe failed: {why}"
+                );
+                process::exit(1);
+            }
             eprintln!(
                 "[scribe] ⚠ REFUTED in {iterations} iteration(s): a kernel-checked \
                  counterexample exists at p = {prime}"
@@ -365,18 +377,77 @@ const EXIT_UNDETERMINED: i32 = 1;
 const EXIT_UNSOUND: i32 = 2;
 const EXIT_INFRA: i32 = 3;
 
-/// Publish completed evidence outside ignored scratch space. Content-addressed
+static SCRATCH_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn unique_scratch_nonce() -> String {
+    let seq = SCRATCH_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{}_{seq}_{nanos}", process::id())
+}
+
+/// Run `check::bind_and_audit` even when a user passed `-o <path>` outside
+/// `lake_dir` by staging an ephemeral copy inside `ZkGadgets/Bench/` and
+/// removing it immediately after verification.
+fn bind_and_audit_possibly_external(
+    ir: &circuit_ir::CircuitIR,
+    artifact: &str,
+    lake_dir: &str,
+    target: crate::check::BindTarget,
+) -> Result<cache::AuditReport, String> {
+    let art_canon = Path::new(artifact)
+        .canonicalize()
+        .map_err(|e| format!("cannot resolve {artifact}: {e}"))?;
+    let lake_canon = Path::new(lake_dir)
+        .canonicalize()
+        .map_err(|e| format!("cannot resolve lake dir {lake_dir}: {e}"))?;
+    if art_canon.starts_with(&lake_canon) {
+        return crate::check::bind_and_audit(ir, artifact, lake_dir, target);
+    }
+    let staged = lake_canon.join(format!(
+        "ZkGadgets/Bench/RefuteStage_{}.lean",
+        unique_scratch_nonce()
+    ));
+    if let Some(parent) = staged.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("cannot create staging dir: {e}"))?;
+    }
+    let bytes = fs::read(&art_canon).map_err(|e| format!("cannot read {artifact}: {e}"))?;
+    fs::write(&staged, bytes).map_err(|e| format!("cannot stage refutation artifact: {e}"))?;
+    let res = crate::check::bind_and_audit(
+        ir,
+        staged.to_str().ok_or("non-UTF8 staged path")?,
+        lake_dir,
+        target,
+    );
+    let _ = fs::remove_file(&staged);
+    res
+}
+
+/// Publish verified evidence outside ignored scratch space. Content-addressed
 /// names keep a later run from overwriting a proof already referenced by a cache
-/// record. The caller binds and audits this final path before recording it.
+/// record. Callers use `bind_and_persist_judge_evidence` so `scratch` is kernel-
+/// verified before being published here.
+#[cfg(test)]
 fn persist_judge_evidence(
     lake_dir: &str,
     scratch: &str,
     fingerprint: &str,
     verdict: cache::CachedVerdict,
 ) -> std::io::Result<String> {
-    use sha2::{Digest, Sha256};
     let bytes = fs::read(scratch)?;
-    let digest = format!("{:x}", Sha256::digest(&bytes));
+    persist_judge_evidence_bytes(lake_dir, &bytes, fingerprint, verdict)
+}
+
+fn persist_judge_evidence_bytes(
+    lake_dir: &str,
+    bytes: &[u8],
+    fingerprint: &str,
+    verdict: cache::CachedVerdict,
+) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let digest = format!("{:x}", Sha256::digest(bytes));
     let kind = match verdict {
         cache::CachedVerdict::Sound => "Prove",
         cache::CachedVerdict::Unsound => "Refute",
@@ -386,6 +457,31 @@ fn persist_judge_evidence(
     let path = dir.join(format!("{kind}{fingerprint}_{digest}.lean"));
     fs::write(&path, bytes)?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+/// Verify statement binding and `#audit_axioms` on `scratch` BEFORE publishing
+/// the exact verified bytes into `ZkGadgets/Evidence/`. Rejects any concurrent
+/// modification of `scratch` during binding (TOCTOU guard) and leaves `Evidence/`
+/// untouched on failure.
+fn bind_and_persist_judge_evidence<F>(
+    lake_dir: &str,
+    scratch: &str,
+    fingerprint: &str,
+    verdict: cache::CachedVerdict,
+    bind_fn: F,
+) -> Result<(String, cache::AuditReport), String>
+where
+    F: FnOnce(&str) -> Result<cache::AuditReport, String>,
+{
+    let before = fs::read(scratch).map_err(|e| format!("cannot read scratch artifact: {e}"))?;
+    let audits = bind_fn(scratch).map_err(|why| format!("binding probe failed: {why}"))?;
+    let after = fs::read(scratch).map_err(|e| format!("cannot re-read scratch artifact: {e}"))?;
+    if before != after {
+        return Err("scratch artifact changed during binding probe (TOCTOU)".into());
+    }
+    let persisted = persist_judge_evidence_bytes(lake_dir, &after, fingerprint, verdict)
+        .map_err(|e| format!("cannot preserve verified evidence: {e}"))?;
+    Ok((persisted, audits))
 }
 
 /// Prove AND attack: the dual-sided verdict.
@@ -486,7 +582,8 @@ pub fn run_judge(args: JudgeArgs) {
         eprintln!("error: cannot emit prover scaffold: {e}");
         process::exit(EXIT_INFRA);
     });
-    let prove_path = format!("{lake_dir}/ZkGadgets/Bench/Judge{sanitized}.lean");
+    let judge_nonce = unique_scratch_nonce();
+    let prove_path = format!("{lake_dir}/ZkGadgets/Bench/Judge{sanitized}_{judge_nonce}.lean");
     if let Some(parent) = Path::new(&prove_path).parent() {
         let _ = fs::create_dir_all(parent);
     }
@@ -512,43 +609,41 @@ pub fn run_judge(args: JudgeArgs) {
     match prove_result {
         SessionResult::Proven { iterations } => {
             eprintln!("[scribe judge] kernel accepted a proof in {iterations} iteration(s)");
-            let prove_path =
-                persist_judge_evidence(&lake_dir, &prove_path, &fp, cache::CachedVerdict::Sound)
-                    .unwrap_or_else(|e| {
-                        eprintln!("[scribe judge] cannot preserve proof evidence: {e}");
-                        process::exit(EXIT_INFRA);
-                    });
-            // Bind the artifact to this IR before caching: the probe
-            // re-checks with the kernel that the proved declaration has
-            // exactly the regenerated statement, audits its axioms, and runs
-            // C1. A verdict that cannot pass its own binding probe is not
-            // cached.
-            match crate::check::bind_and_audit(
-                &gadget,
-                &prove_path,
+            // Fail closed: verify statement binding and `#audit_axioms` on the
+            // artifact BEFORE persisting evidence or emitting SOUND.
+            let (prove_path, audits) = bind_and_persist_judge_evidence(
                 &lake_dir,
-                crate::check::BindTarget::Soundness,
-            ) {
-                Ok(audits) => match cache::record_verdict(
-                    &cache_dir,
-                    &gadget,
-                    cache::CachedVerdict::Sound,
-                    &prove_path,
-                    "judge",
-                    &lake_dir,
-                    None,
-                    audits,
-                ) {
-                    Ok(_) => eprintln!(
-                        "[scribe judge] verdict cached ({}) — commit {prove_path}; it is the evidence",
-                        cache::short(&fp)
-                    ),
-                    Err(e) => eprintln!("[scribe judge] warning: could not cache verdict: {e}"),
+                &prove_path,
+                &fp,
+                cache::CachedVerdict::Sound,
+                |artifact| {
+                    crate::check::bind_and_audit(
+                        &gadget,
+                        artifact,
+                        &lake_dir,
+                        crate::check::BindTarget::Soundness,
+                    )
                 },
-                Err(why) => eprintln!(
-                    "[scribe judge] warning: proof accepted but not cached — binding probe \
-                     failed: {why}"
+            )
+            .unwrap_or_else(|why| {
+                eprintln!("[scribe judge] error: refusing unverified SOUND verdict — {why}");
+                process::exit(EXIT_INFRA);
+            });
+            match cache::record_verdict(
+                &cache_dir,
+                &gadget,
+                cache::CachedVerdict::Sound,
+                &prove_path,
+                "judge",
+                &lake_dir,
+                None,
+                audits,
+            ) {
+                Ok(_) => eprintln!(
+                    "[scribe judge] verdict cached ({}) — commit {prove_path}; it is the evidence",
+                    cache::short(&fp)
                 ),
+                Err(e) => eprintln!("[scribe judge] warning: could not cache verdict: {e}"),
             }
             println!("SOUND: {prove_path}");
             println!(
@@ -591,7 +686,8 @@ pub fn run_judge(args: JudgeArgs) {
         eprintln!("error: cannot emit refutation scaffold: {e}");
         process::exit(EXIT_INFRA);
     });
-    let refute_path = format!("{lake_dir}/ZkGadgets/Bench/Refute{sanitized}.lean");
+    let refute_nonce = unique_scratch_nonce();
+    let refute_path = format!("{lake_dir}/ZkGadgets/Bench/Refute{sanitized}_{refute_nonce}.lean");
     if let Err(e) = fs::write(&refute_path, &refute_scaffold) {
         eprintln!("error: cannot write {refute_path}: {e}");
         process::exit(EXIT_INFRA);
@@ -616,38 +712,41 @@ pub fn run_judge(args: JudgeArgs) {
                 "[scribe judge] ⚠ kernel-checked counterexample found in {iterations} \
                  iteration(s) at p = {prime}"
             );
-            let refute_path =
-                persist_judge_evidence(&lake_dir, &refute_path, &fp, cache::CachedVerdict::Unsound)
-                    .unwrap_or_else(|e| {
-                        eprintln!("[scribe judge] cannot preserve refutation evidence: {e}");
-                        process::exit(EXIT_INFRA);
-                    });
-            match crate::check::bind_and_audit(
-                &gadget,
-                &refute_path,
+            // Fail closed: verify statement binding and `#audit_axioms` on the
+            // refutation BEFORE persisting evidence or emitting UNSOUND.
+            let (refute_path, audits) = bind_and_persist_judge_evidence(
                 &lake_dir,
-                crate::check::BindTarget::Refutation { prime },
-            ) {
-                Ok(audits) => match cache::record_verdict(
-                    &cache_dir,
-                    &gadget,
-                    cache::CachedVerdict::Unsound,
-                    &refute_path,
-                    "judge",
-                    &lake_dir,
-                    Some(prime),
-                    audits,
-                ) {
-                    Ok(_) => eprintln!(
-                        "[scribe judge] verdict cached ({}) — commit {refute_path}; it is the evidence",
-                        cache::short(&fp)
-                    ),
-                    Err(e) => eprintln!("[scribe judge] warning: could not cache verdict: {e}"),
+                &refute_path,
+                &fp,
+                cache::CachedVerdict::Unsound,
+                |artifact| {
+                    crate::check::bind_and_audit(
+                        &gadget,
+                        artifact,
+                        &lake_dir,
+                        crate::check::BindTarget::Refutation { prime },
+                    )
                 },
-                Err(why) => eprintln!(
-                    "[scribe judge] warning: refutation accepted but not cached — binding \
-                     probe failed: {why}"
+            )
+            .unwrap_or_else(|why| {
+                eprintln!("[scribe judge] error: refusing unverified UNSOUND verdict — {why}");
+                process::exit(EXIT_INFRA);
+            });
+            match cache::record_verdict(
+                &cache_dir,
+                &gadget,
+                cache::CachedVerdict::Unsound,
+                &refute_path,
+                "judge",
+                &lake_dir,
+                Some(prime),
+                audits,
+            ) {
+                Ok(_) => eprintln!(
+                    "[scribe judge] verdict cached ({}) — commit {refute_path}; it is the evidence",
+                    cache::short(&fp)
                 ),
+                Err(e) => eprintln!("[scribe judge] warning: could not cache verdict: {e}"),
             }
             println!("UNSOUND: {refute_path}");
             println!(
@@ -863,6 +962,54 @@ mod tests {
         }
         let tracked = String::from_utf8(git(&["ls-files"])).unwrap();
         assert!(!tracked.contains("Bench/"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_binding_probe_never_persists_unverified_judge_evidence() {
+        let dir = std::env::temp_dir().join(format!(
+            "scribe-fail-closed-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let lake = dir.join("lean");
+        let scratch = lake.join("ZkGadgets/Bench/JudgeUnverified.lean");
+        fs::create_dir_all(scratch.parent().unwrap()).unwrap();
+        fs::write(&scratch, "theorem bogus : True := trivial\n").unwrap();
+
+        let err = bind_and_persist_judge_evidence(
+            lake.to_str().unwrap(),
+            scratch.to_str().unwrap(),
+            "deadbeef",
+            cache::CachedVerdict::Sound,
+            |_| Err("declaration missing or wrong type".into()),
+        )
+        .unwrap_err();
+        assert!(err.contains("binding probe failed"));
+        assert!(
+            !lake.join("ZkGadgets/Evidence").exists(),
+            "unverified artifact must never be written to ZkGadgets/Evidence"
+        );
+
+        let (persisted, audits) = bind_and_persist_judge_evidence(
+            lake.to_str().unwrap(),
+            scratch.to_str().unwrap(),
+            "deadbeef",
+            cache::CachedVerdict::Sound,
+            |_| {
+                Ok(cache::AuditReport {
+                    axioms_ok: true,
+                    uses_ok: Some(true),
+                    artifact_audits: vec!["#audit_axioms".into()],
+                })
+            },
+        )
+        .unwrap();
+        assert!(Path::new(&persisted).is_file());
+        assert!(audits.axioms_ok);
         fs::remove_dir_all(dir).unwrap();
     }
 

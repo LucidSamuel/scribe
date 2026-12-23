@@ -65,7 +65,25 @@ def main():
         ], env=env)
         print("PASS evm-erc4626 butterfly + candidate recheck", flush=True)
 
-        # 3. Foundry oracle calibration (runs live when `forge` is installed).
+        # 3. Rust Cargo oracle calibration (runs live offline on examples/cargo-ots).
+        c_out = base / "cargo"
+        run([
+            binary, "cargo", "calibrate",
+            "--project", "examples/cargo-ots",
+            "--manifest", "examples/cargo-ots/mutants.json",
+            "--offline",
+            "--output", str(c_out),
+        ], expect=2, env=env)
+        c_report = json.loads((c_out / "report.json").read_text())
+        c_disc = c_report["discrimination"]
+        assert c_disc["negatives_caught"] == 3, c_disc
+        assert c_disc["negatives_total"] == 4, c_disc
+        assert c_disc["positives_accepted"] == 2, c_disc
+        assert c_disc["escaped"] == ["harmful-drop-pk-seed-binding"], c_disc
+        assert "ESCAPE ALARM" in (c_out / "report.html").read_text()
+        print("PASS cargo calibrate live escape-alarm verification", flush=True)
+
+        # 4. Foundry oracle calibration (runs live when `forge` is installed).
         forge_bin = shutil.which("forge")
         if not forge_bin:
             home_forge = Path.home() / ".foundry/bin/forge"

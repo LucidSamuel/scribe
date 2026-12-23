@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "experiment": "CPU next-character inference with committed output delivery",
+  "input": {
+    "path": "measurements.json",
+    "sha256": "6883da63d74b0fce32678c0e4713b19757687331ac50f8e795cc85e51175df1e"
+  },
+  "worker_plan_sha256": "b20749de75b90daadadd7a6aa5eb473cebe74cae953017befa61c88ef315821c",
+  "claim_id": "reservation-at-most-once",
+  "claim_sha256": "b50d62a9c4f27343ddf5df13d0bf30a161db13168d3002661cd122efb8e76f26",
+  "population": {
+    "first_history": 0,
+    "histories": 8,
+    "first_epoch": 0,
+    "epochs_per_history": 8,
+    "words_per_epoch": 27,
+    "encoding": "i128_hex_be"
+  },
+  "reservation": {
+    "schema": "scribe-reservation-v2",
+    "resource": "worker-v1/b20749de75b90daadadd7a6aa5eb473cebe74cae953017befa61c88ef315821c/c1fc6c1b56d339945b2f401aeed28fa3c909e3a3981ac9dc0d127ea5dc656964",
+    "steps_per_epoch": 2,
+    "binding": "accepted_output_sha256"
+  },
+  "checks": [
+    {
+      "id": "logit_mismatches",
+      "operation": "word_mismatches",
+      "unit": "words",
+      "expected": 0,
+      "expected_samples": 1728
+    }
+  ],
+  "assumptions": [
+    "Reviewer trusts the collector, challenge, plan, clocks and retained ledger."
+  ],
+  "limitations": [
+    "Small trained integer character model. CPU times exclude IPC and database commits.",
+    "No attestation, confidentiality, production speed or cross-run freshness claim."
+  ],
+  "provenance": {
+    "schema": "scribe-capture-v1",
+    "signer_sha256": "078ca6ed48c6523163fbc3ff3947a75ed37cf18265b2a57d2f38d9fa359c9759",
+    "started_ms": 1797996211112,
+    "finished_ms": 1797996223967,
+    "pid": 75330,
+    "system": "Darwin",
+    "machine": "x86_64",
+    "python": "3.12.1",
+    "interpreter_sha256": "e7bdd7770f59ff7fa58d4e1074481051a462b03d4c6a6e36e07549dce546fe03",
+    "torch": "2.2.2",
+    "challenge_sha256": "c1fc6c1b56d339945b2f401aeed28fa3c909e3a3981ac9dc0d127ea5dc656964",
+    "code": {
+      "collect_worker": "bb83b887ce1419a115ddb3f5ad4ff59c2e9ded389da21e6f23d24aebc48bdaa7",
+      "inference_worker": "94a002903b068a74cdaca5a3a813eb78c0566d0aafc747a57af0245a5f2ab10d",
+      "capture_worker": "9fadfaf92b80004f5e1518b19c07fc73a670ec3db6aaf67fc126f6d76a61ffb5",
+      "reservation_trace": "9e27fe949a2d7cf0b3e314e64c288fa15725139eed7d13fc0ed132ef3f514d60"
+    }
+  }
+}

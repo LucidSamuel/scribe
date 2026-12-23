@@ -3,18 +3,22 @@ use clap::{Parser, Subcommand};
 mod butterfly;
 mod butterfly_report;
 mod cache;
+mod cargo_cal;
 mod check;
 mod citations;
 mod claim;
 mod corpus_ops;
+mod evidence;
 mod foundry;
 mod orchestrate;
 mod verdict;
 mod workload;
 
-/// scribe — formal verification of ZK circuit gadgets using Lean 4.
+/// scribe — verifiable security evidence backed by Lean 4 kernel replay,
+/// specification auditing, and mutation testing.
 ///
-/// Extract circuit claims, audit specifications, and prove or refute them.
+/// Verify Lean claim packages via Lean.Environment.replay, calibrate Rust/Solidity
+/// test suites against semantic mutants, audit circuit specs, and check state-machine witnesses.
 #[derive(Parser)]
 #[command(name = "scribe", version, about, long_about = None)]
 struct Cli {
@@ -24,12 +28,16 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Seal a generic claim package after metadata and artifact integrity checks.
+    /// Seal, sync hashes, and kernel-verify Lean 4 claim packages (`Lean.Environment.replay`).
     Claim(claim::ClaimArgs),
-    /// Find and independently check conservation-breaking rule mutations.
-    Butterfly(butterfly::ButterflyArgs),
+    /// Verify a data-only experiment and optionally replay an explicit trusted claim.
+    Evidence(evidence::EvidenceArgs),
+    /// Calibrate a Rust `cargo test` suite against semantic and cryptographic mutants.
+    Cargo(cargo_cal::CargoArgs),
     /// Calibrate a Foundry Solidity test suite against semantic mutants.
     Foundry(foundry::FoundryArgs),
+    /// Find and independently check conservation-breaking rule mutations.
+    Butterfly(butterfly::ButterflyArgs),
     /// Calibrate ML training kernel oracles, tiered scheduling, perf stats, and triage.
     Workload(workload::WorkloadArgs),
     /// Run the range-check demonstration pipeline (no Lean or API key required
@@ -409,6 +417,8 @@ fn main() {
 
     match cli.command {
         Commands::Claim(args) => claim::run(args),
+        Commands::Evidence(args) => std::process::exit(evidence::run(args)),
+        Commands::Cargo(args) => std::process::exit(cargo_cal::run(args)),
         Commands::Butterfly(args) => std::process::exit(butterfly::run(args)),
         Commands::Foundry(args) => std::process::exit(foundry::run(args)),
         Commands::Workload(args) => std::process::exit(workload::run(args)),
@@ -645,5 +655,55 @@ mod tests {
         } else {
             panic!("expected Judge");
         }
+    }
+
+    #[test]
+    fn cargo_and_claim_subcommands_parse() {
+        let cli = Cli::try_parse_from([
+            "scribe",
+            "cargo",
+            "calibrate",
+            "--project",
+            "examples/cargo-ots",
+            "--manifest",
+            "examples/cargo-ots/mutants.json",
+            "--offline",
+            "--test-filter",
+            "roundtrip",
+            "--timeout-secs",
+            "90",
+        ])
+        .expect("cargo calibrate should parse");
+        assert!(matches!(cli.command, Commands::Cargo(_)));
+
+        let cli = Cli::try_parse_from([
+            "scribe",
+            "claim",
+            "sync",
+            "--package",
+            "claim.json",
+            "--root",
+            ".",
+            "--write",
+            "--update-rev",
+        ])
+        .expect("claim sync should parse");
+        assert!(matches!(cli.command, Commands::Claim(_)));
+
+        let cli = Cli::try_parse_from([
+            "scribe",
+            "claim",
+            "verify",
+            "--package",
+            "claim.json",
+            "--root",
+            ".",
+            "--lake-dir",
+            "lean",
+            "--lean-src-dir",
+            "src",
+        ])
+        .expect("claim verify --lean-src-dir should parse");
+        assert!(matches!(cli.command, Commands::Claim(_)));
     }
 }

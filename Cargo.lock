@@ -472,7 +472,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "frontend-ragu"
+name = "frontend-rust"
 version = "0.1.0"
 dependencies = [
  "circuit-ir",
@@ -915,6 +915,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
+name = "oracle-cargo"
+version = "0.1.0"
+dependencies = [
+ "scribe-core",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "oracle-differential"
 version = "0.1.0"
 dependencies = [
@@ -1300,16 +1311,19 @@ dependencies = [
  "frontend-toml",
  "jsonschema",
  "lean-emit",
+ "oracle-cargo",
  "oracle-foundry",
  "oracle-lean",
  "oracle-workload",
  "proof-pilot",
+ "ring",
  "scribe-claim",
  "scribe-core",
  "scribe-frontend",
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
 ]
 
 [[package]]
@@ -1332,8 +1346,9 @@ name = "scribe-macros"
 version = "0.1.0"
 dependencies = [
  "circuit-ir",
- "frontend-ragu",
+ "frontend-rust",
  "ragu_pasta",
+ "tempfile",
 ]
 
 [[package]]

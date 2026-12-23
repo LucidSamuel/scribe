@@ -1,7 +1,7 @@
 //! The worked example the D1 acceptance asks for: `extract!` on a real ragu
 //! circuit, from a plain `cargo test`, producing schema-valid CircuitIR JSON.
 
-use frontend_ragu::circuits::BooleanBit;
+use frontend_rust::circuits::BooleanBit;
 use ragu_pasta::Fp;
 use scribe_macros as scribe;
 
@@ -13,10 +13,8 @@ scribe::extract!(
     spec = "out0 = 0 ∨ out0 = 1"
 );
 
-/// Runs after the macro-generated test in the same process would be flaky
-/// (test order is not guaranteed), so this test re-runs the extraction
-/// itself and checks the artifact end-to-end: written where documented,
-/// version-gated on the way back in, spec carried, sources cited.
+/// Run extraction here too so this test works alone or concurrently with
+/// the generated test. Both publish a complete document at the same path.
 #[test]
 fn extracted_json_round_trips() {
     ragu_boolean_bit(); // deterministic: same extraction, same bytes
@@ -33,7 +31,7 @@ fn extracted_json_round_trips() {
     assert!(ir.provenance.source.contains("extract_macro.rs"));
     assert_eq!(
         ir.provenance.source_rev.as_deref(),
-        Some(frontend_ragu::RAGU_REV)
+        Some(frontend_rust::RAGU_REV)
     );
 
     // F3: gadget-emitted constraints carry real source spans.

@@ -1,0 +1,25 @@
+[book]
+authors = ["Samuel Akinosho"]
+language = "en"
+src = "src"
+title = "The Scribe Book"
+
+[preprocessor.katex]
+macros = "macros.txt"
+after = ["links"]
+
+[preprocessor.mermaid]
+command = "mdbook-mermaid"
+
+[preprocessor.admonish]
+command = "mdbook-admonish"
+assets_version = "3.0.0"
+
+[output.html]
+default-theme = "rust"
+preferred-dark-theme = "rust"
+additional-css = ["custom.css"]
+additional-js = ["mermaid.min.js", "mermaid-init.js"]
+git-repository-url = "https://github.com/LucidSamuel/scribe"
+edit-url-template = "https://github.com/LucidSamuel/scribe/edit/main/book/{path}"
+hash-files = true

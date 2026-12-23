@@ -15,6 +15,25 @@ use scribe_core::{
     Diagnostics, Discrimination, Evidence, Outcome, Reason, UnmeasuredReason, Verdict,
 };
 
+/// Shared report fields for claim replay and data checks. Neither has a
+/// measured discrimination corpus. Never inherit circuit measurements.
+pub(crate) fn report_check(method: &str, outcome: Outcome) -> serde_json::Value {
+    let v = Verdict::new(
+        outcome,
+        Discrimination::Unmeasured {
+            reason: UnmeasuredReason::NoCorpusDefined,
+        },
+    );
+    let reason = match v.outcome() {
+        Outcome::Accept(x) => &x.summary,
+        Outcome::Reject(x) => &x.summary,
+        Outcome::Undetermined(x) => &x.summary,
+    };
+    serde_json::json!({"method":method, "outcome":v.outcome().tag().to_ascii_lowercase(),
+        "coverage":if matches!(v.outcome(),Outcome::Undetermined(_)) {"unverified"} else {"checked"},
+        "reason":reason, "summary":v.to_string(), "discrimination":v.discrimination()})
+}
+
 /// Measurement status for the CLI's check/judge/demo/refute paths.
 /// Never promote a report from a different acceptance procedure to Measured.
 pub fn current_discrimination() -> Discrimination {

@@ -1,6 +1,7 @@
 import ZkGadgets.Audit
 import ZkGadgets.ClaimAudit
 import ZkGadgets.Butterfly.Examples
+import ZkGadgets.Butterfly.Reservation
 import ZkGadgets.Butterfly.SolanaVault
 import ZkGadgets.Butterfly.Erc4626Vault
 import ZkGadgets.Field
@@ -16,7 +17,3 @@ import ZkGadgets.RaguBoolean
 import ZkGadgets.Corpus
 import ZkGadgets.Protocol.Mutations
 import ZkGadgets.Refinement.RaguHorner
-import ZkGadgets.Poseidon.Orchard
-import ZkGadgets.Poseidon.Vectors
-import ZkGadgets.Poseidon.Degree
-import ZkGadgets.Poseidon.Accounting
