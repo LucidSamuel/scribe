@@ -1,6 +1,7 @@
 //! Evidence packages contain data only. Only an explicit CLI argument may
 //! select a trusted Lean project. An experiment cannot launch a verifier.
 mod population;
+mod provenance;
 mod reservation;
 mod worker;
 use crate::verdict::report_check;
@@ -31,6 +32,8 @@ enum Command {
 #[derive(Args)]
 struct Verify {
     directory: PathBuf,
+    #[command(flatten)]
+    policy: provenance::Policy,
     #[arg(long, value_enum, default_value = "text")]
     format: Format,
     /// Independently supplied CPU model and prompt plan. This file is data only.
@@ -67,6 +70,7 @@ struct Manifest {
     population: Option<Population>,
     reservation: Option<reservation::Contract>,
     worker_plan_sha256: Option<String>,
+    provenance: Option<provenance::Record>,
     assumptions: Vec<String>,
     limitations: Vec<String>,
     /// Identifies a required companion, never a path or a command.
@@ -594,16 +598,21 @@ fn verify(args: &Verify) -> Result<(Value, i32), String> {
         .max(i32::from(missing_claim))
         .max(worker.as_ref().map_or(0, |(_, code)| *code))
         .max(correspondence.as_ref().map_or(0, |(_, code)| *code));
+    let provenance = args.policy.verify(&root, &bytes, &m, data.as_ref(), code)?;
+    let code = code.max(provenance.as_ref().map_or(0, |(_, n)| *n));
     let integrity = report_check("sha256", integrity);
     let mut gaps = vec![
         json!({"scope":"input provenance","coverage":"unverified","reason":"A matching digest identifies bytes. The recording process and source label remain unverified."}),
         json!({"scope":"execution","coverage":"unverified","reason":"No hardware attestation, production performance or end-to-end privacy check."}),
     ];
-    if correspondence.is_some() {
+    if provenance.is_some() {
+        gaps[0] = json!({"scope":"execution provenance","coverage":"unverified",
+            "reason":"A valid signature authenticates the collector statement. It cannot prove honest execution, complete logging, host identity, clock accuracy or ledger persistence."});
+    } else if correspondence.is_some() {
         gaps.push(json!({"scope":"trace provenance and generalization","coverage":"unverified",
             "reason":"The check covers supplied serialized events only. It cannot authenticate the recorder, establish complete logging, or prove behavior on other executions."}));
     }
-    if worker.is_some() {
+    if worker.is_some() && provenance.is_none() {
         gaps.push(json!({"scope":"worker identity and timing","coverage":"unverified",
             "reason":"Logit replay checks the supplied plan. It does not authenticate the process, runtime, timing, hardware or freshness of this run."}));
     }
@@ -629,6 +638,9 @@ fn verify(args: &Verify) -> Result<(Value, i32), String> {
         "formal": formal.map(|pair|pair.1),
         "gaps": gaps,
     });
+    if let Some((check, _)) = provenance {
+        report["provenance"] = check;
+    }
     if let Some((check, _)) = worker {
         report["worker"] = check;
     }
@@ -674,6 +686,16 @@ fn print_report(r: &Value) {
         );
         if c["outcome"] != "accept" {
             println!("               {}", label(&c["reason"]))
+        }
+    }
+    if let Some(p) = r.get("provenance") {
+        println!("Collector mode {}", label(&p["mode"]));
+        for check in ["authentication", "freshness"] {
+            println!(
+                "  {check} {}  {}",
+                label(&p[check]["outcome"]).to_ascii_uppercase(),
+                label(&p[check]["reason"])
+            );
         }
     }
     if let Some(c) = r.get("worker") {

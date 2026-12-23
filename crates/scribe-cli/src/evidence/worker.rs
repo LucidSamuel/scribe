@@ -12,8 +12,8 @@ use std::path::Path;
 #[serde(deny_unknown_fields)]
 pub(super) struct Identity {
     plan_sha256: String,
-    worker_sha256: String,
-    runtime: String,
+    pub(super) worker_sha256: String,
+    pub(super) runtime: String,
 }
 
 #[derive(Deserialize)]
@@ -175,7 +175,15 @@ pub(super) fn verify(
         }
         return Ok(None);
     };
-    if !m.reservation.as_ref().is_some_and(|c| c.binds_worker(pin)) {
+    let resource = match &m.provenance {
+        Some(r) => format!("{pin}/{}", r.challenge_sha256),
+        None => pin.clone(),
+    };
+    if !m
+        .reservation
+        .as_ref()
+        .is_some_and(|c| c.binds_worker(&resource))
+    {
         return Err("worker requires v2 committed output delivery bound to its plan".into());
     }
     let mut replay = Replay::default();

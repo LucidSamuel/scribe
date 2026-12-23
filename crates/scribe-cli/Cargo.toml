@@ -21,6 +21,7 @@ oracle-foundry = { path = "../oracle-foundry" }
 oracle-lean = { path = "../oracle-lean" }
 oracle-workload = { path = "../oracle-workload" }
 proof-pilot = { path = "../proof-pilot" }
+ring = "0.17.14"
 scribe-core = { path = "../scribe-core" }
 scribe-frontend = { path = "../scribe-frontend" }
 serde = { version = "1", features = ["derive"] }

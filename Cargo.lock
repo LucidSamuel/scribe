@@ -1316,6 +1316,7 @@ dependencies = [
  "oracle-lean",
  "oracle-workload",
  "proof-pilot",
+ "ring",
  "scribe-claim",
  "scribe-core",
  "scribe-frontend",
