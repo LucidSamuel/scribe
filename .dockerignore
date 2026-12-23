@@ -65,5 +65,7 @@ prompts/**
 **/secrets.json
 **/*.pem
 **/*.key
+**/*.used
+**/*.sqlite*
 **/*.p12
 **/*.pfx

@@ -46,12 +46,12 @@ def submit(child, epoch):
 
 
 @contextmanager
-def start(plan, db, owner=1, pause=None):
+def start(plan, db, owner=1, pause=None, *, launcher=None):
     python = [sys.executable]
     if sys.platform == "darwin":
         import platform
         python = ["/usr/bin/arch", "-" + platform.machine(), *python]
-    cmd = [*python, "-B", str(WORKER), str(plan), str(db), "--owner", str(owner)]
+    cmd = [*python, "-B", *(launcher or [str(WORKER)]), str(plan), str(db), "--owner", str(owner)]
     if pause:
         cmd.extend(["--pause", pause])
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
@@ -61,7 +61,7 @@ def start(plan, db, owner=1, pause=None):
                     or hello["worker_sha256"] != sha256(WORKER.read_bytes()).hexdigest()):
                 raise ValueError("worker reported unexpected identities")
             yield child, hello
-            if child.poll() is None:
+            if launcher or child.poll() is None:
                 child.stdin.close()
                 if child.wait(timeout=15):
                     raise RuntimeError("worker shutdown failed")
@@ -79,14 +79,16 @@ def reference(plan, context):
     return [f"{x % (1 << 128):032x}" for x in values]
 
 
-def capture(plan_path, folder):
+def collect(plan_path, folder, launcher=None):
     plan = json.loads(plan_path.read_bytes())
-    folder.mkdir()
+    folder.mkdir(mode=0o700)
     db = folder / "state.sqlite"
     initialize(db, plan_path)
     rows = []
     histories, steps = len(plan["prompts"]), plan["steps"]
-    with start(plan_path, db) as (child, hello):
+    with start(plan_path, db, launcher=launcher) as (child, hello):
+        if launcher and hello["execution"]["pid"] != child.pid:
+            raise ValueError("unexpected worker process")
         for epoch in range(histories * steps):
             submit(child, epoch)
             row = receive(child)
@@ -94,11 +96,16 @@ def capture(plan_path, folder):
                 raise ValueError("worker refused or reordered request")
             row["reference"] = reference(plan, row["prediction"]["context"])
             rows.append(row)
+    return plan, hello, rows
+
+
+def capture(plan_path, folder):
+    plan, hello, rows = collect(plan_path, folder)
     write_package(folder / "evidence", plan, hello, rows)
     print(f"Captured {len(rows)} predictions from PyTorch {hello['runtime']} in {folder / 'evidence'}")
 
 
-def write_package(package, plan, hello, rows):
+def write_package(package, plan, hello, rows, provenance=None):
     histories, steps = len(plan["prompts"]), plan["steps"]
     data = dict(source="local_fixture", worker=hello, observations=rows)
     raw = (json.dumps(data, separators=(",", ":")) + "\n").encode()
@@ -119,7 +126,13 @@ def write_package(package, plan, hello, rows):
         assumptions=["Trusted external plan and local recorder. SQLite file retained across restarts."],
         limitations=["Small trained integer character model. CPU times exclude IPC and database commits.",
                      "No attestation, confidentiality, production speed or cross-run freshness claim."])
-    (package / "evidence.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    if provenance is not None:
+        manifest["provenance"] = provenance
+        manifest["reservation"]["resource"] += "/" + provenance["challenge_sha256"]
+        manifest["assumptions"] = ["Reviewer trusts the collector, challenge, plan, clocks and retained ledger."]
+    encoded = (json.dumps(manifest, indent=2) + "\n").encode()
+    (package / "evidence.json").write_bytes(encoded)
+    return encoded
 
 
 if __name__ == "__main__":
